@@ -531,7 +531,7 @@ export function Registry() {
           Loading filter options…
         </div>
       ) : optionsEmpty ? (
-        <div className="card text-sm text-amber-400/90 space-y-2">
+        <div className="card text-sm text-amber-400 space-y-2">
           <div>
             The registry option cache is empty. Fetch it once (a few seconds) so
             the filter dropdowns can populate.

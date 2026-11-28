@@ -1916,7 +1916,7 @@ const ListingCard = memo(function ListingCard({
   return (
     <li
       className={`card flex gap-4 ${minimized ? "!py-2" : ""} ${
-        ended ? "opacity-60" : ""
+        ended ? "opacity-75" : ""
       } ${selectMode && selected ? "ring-2 ring-accent/60" : ""}`}
     >
       {selectMode && (
@@ -2140,7 +2140,7 @@ const ListingCard = memo(function ListingCard({
               </div>
             ) : (
               <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-2 py-1.5 text-xs">
-                <div className="text-amber-400/80">
+                <div className="text-amber-400">
                   Unmatched — link a registry entry to enable retail comparison.
                 </div>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5">
@@ -2386,9 +2386,7 @@ function DealBadge({
       <span className="font-medium">
         {score.toFixed(0)}% of {basis === "sold" ? "sold median" : "retail"}
       </span>
-      <span className="text-[10px] uppercase tracking-wide opacity-80">
-        {label}
-      </span>
+      <span className="text-[10px] uppercase tracking-wide">{label}</span>
     </div>
   );
 }
@@ -4006,7 +4004,7 @@ function GroupSection({
         {groups.map((g) => (
           <div
             key={g.id}
-            className={`rounded border border-border px-3 py-2 ${g.archived ? "opacity-70" : ""}`}
+            className={`rounded border border-border px-3 py-2 ${g.archived ? "opacity-75" : ""}`}
           >
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
@@ -4195,7 +4193,7 @@ function DriverMultiSelect({
         </datalist>
         <button
           type="button"
-          className="text-xs text-accent hover:text-accent/80 disabled:opacity-50"
+          className="text-xs text-accent hover:text-accent-hover disabled:opacity-50"
           onClick={() => add(draft)}
           disabled={draft.trim() === ""}
         >
@@ -4723,7 +4721,7 @@ function GroupMigrationWizard({
             </h4>
             <button
               type="button"
-              className="text-xs text-accent hover:text-accent/80"
+              className="text-xs text-accent hover:text-accent-hover"
               onClick={() => addRule()}
             >
               + Add handle
@@ -5189,7 +5187,7 @@ function RegistrySearchDialog({
       {!optionsLoaded ? (
         <div className="text-sm text-fg-subtle">Loading options…</div>
       ) : optionsEmpty ? (
-        <div className="card text-sm text-amber-400/90 space-y-2">
+        <div className="card text-sm text-amber-400 space-y-2">
           <div>
             The registry option cache is empty. Fetch it once (a few seconds) so
             the dropdowns can populate.

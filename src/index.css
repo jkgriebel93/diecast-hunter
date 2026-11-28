@@ -9,12 +9,25 @@
     --color-bg-panel: 255 255 255;
     --color-bg-elevated: 241 245 249;
     --color-border: 226 232 240;
+    /* `accent` is a *fill*: the colour behind white button text, a selected
+       border, a focus ring. `accent-fg` is the same intent as *text* on the
+       page. They are separate tokens because no single blue does both jobs
+       in the dark theme, and `tailwind.config.js` routes `text-accent` to
+       the `-fg` pair so a call site can't pick the wrong one. */
     --color-accent: 37 99 235;
     --color-accent-hover: 29 78 216;
+    --color-accent-fg: 29 78 216;
+    --color-accent-fg-hover: 30 64 175;
+    /* The text ramp. Every step — including `faint` — clears WCAG AA
+       (4.5:1) on all three surfaces above, because every step is used for
+       real, small text: `faint` carries timestamps and 10px uppercase
+       labels, not decoration. The steps differ in emphasis, never in
+       whether they can be read. `src/lib/contrast.test.ts` holds each one
+       to that. */
     --color-fg: 15 23 42;
-    --color-fg-muted: 71 85 105;
-    --color-fg-subtle: 100 116 139;
-    --color-fg-faint: 148 163 184;
+    --color-fg-muted: 51 65 85;
+    --color-fg-subtle: 71 85 105;
+    --color-fg-faint: 87 101 122;
     /* One red ramp for destructive actions (DCH-33). `danger` is the solid
        fill behind white text; `danger-fg` is the same intent as *text* on
        the page background, which needs a different value per theme to stay
@@ -30,13 +43,35 @@
     --color-danger: 185 28 28;
     --color-danger-hover: 153 27 27;
     --color-danger-fg: 185 28 28;
+    --color-danger-fg-hover: 153 27 27;
     /* Partial success — the action worked but something was skipped
        (DCH-36). A third channel, because such a message is neither an error
-       nor a plain success and reads wrong as either. amber-700 here: the
-       codebase's existing amber is chosen for the dark background and has no
-       light-mode override, so it washes out on white. */
-    --color-warning-fg: 180 83 9;
+       nor a plain success and reads wrong as either. amber-800 here: the
+       dark theme's amber-400 washes out on white, and this text sits on its
+       own amber tint, which costs contrast the plain page doesn't. */
+    --color-warning-fg: 146 64 14;
     --color-warning-border: 217 119 6;
+    /* Status hues as text. Call sites write the dark theme's shade
+       (`text-emerald-400`), which is illegible on a light surface, so
+       `tailwind.config.js` resolves these `text-*` classes through the
+       variables below and each theme supplies a shade that reads on its own
+       background. Going through the Tailwind theme — rather than a list of
+       `html:not(.dark) .text-…` overrides, as before — means `hover:` and
+       every other variant are covered without a rule each. The old list had
+       no entry for five of the hues in use, and they rendered at under
+       2.5:1. To use a new palette shade as text, add it here, to the dark
+       block below, and to `THEMED_TEXT_SHADES` in the config; the contrast
+       test names any that were missed. */
+    --color-text-emerald-300: 6 95 70;
+    --color-text-emerald-400: 4 120 87;
+    --color-text-red-300: 153 27 27;
+    --color-text-red-400: 185 28 28;
+    --color-text-amber-300: 146 64 14;
+    --color-text-amber-400: 146 64 14;
+    --color-text-yellow-400: 133 77 14;
+    --color-text-orange-400: 154 52 18;
+    --color-text-sky-400: 3 105 161;
+    --color-text-blue-400: 29 78 216;
     color-scheme: light;
   }
 
@@ -45,26 +80,45 @@
     --color-bg-panel: 19 23 28;
     --color-bg-elevated: 26 31 37;
     --color-border: 38 44 52;
-    --color-accent: 59 130 246;
-    --color-accent-hover: 37 99 235;
+    /* blue-600, not the blue-500 this used to be: white button text on
+       blue-500 is 3.68:1, short of AA for 14px text. blue-600 gives 5.17.
+       It is too dark to be *text* on this background (3.5), which is what
+       `accent-fg` — blue-400, 7.1 on a panel — is for. */
+    --color-accent: 37 99 235;
+    --color-accent-hover: 29 78 216;
+    --color-accent-fg: 96 165 250;
+    --color-accent-fg-hover: 147 197 253;
     --color-fg: 241 245 249;
-    --color-fg-muted: 148 163 184;
-    --color-fg-subtle: 100 116 139;
-    --color-fg-faint: 71 85 105;
-    /* Lighter here than in light mode, for the same reason and by the same
-       measure: against the near-black page, red-500 separates by 5.17 —
-       level with accent's 5.29 — while red-600 managed only 4.03 and read
-       as the dimmer of the two buttons. White on red-500 is 3.76, above the
-       3.0 UI-component threshold and slightly better than the existing
-       `.btn-primary` in this theme (3.68), so it is not a step down.
+    --color-fg-muted: 203 213 225;
+    --color-fg-subtle: 148 163 184;
+    --color-fg-faint: 130 145 166;
+    /* The fill moves with accent, and for the same reason: white on the old
+       red-500 was 3.76:1; on red-600 it is 4.83. The DCH-33 ordering still
+       holds — against the near-black page red-600 separates by 4.03 and the
+       accent fill by 3.76, so the destructive button is still not the
+       dimmer of the two.
 
-       `danger-fg` lightens further still: a solid fill can afford a mid
-       red, but the same red as *text* on this background can't. */
-    --color-danger: 239 68 68;
-    --color-danger-hover: 220 38 38;
+       `danger-fg` is lighter than the fill: a solid fill can afford a mid
+       red, but the same red as *text* on this background can't. Its hover
+       goes lighter again — the fill's hover shade is darker, and as text it
+       would fade into the page exactly when the pointer arrives. */
+    --color-danger: 220 38 38;
+    --color-danger-hover: 185 28 28;
     --color-danger-fg: 248 113 113;
+    --color-danger-fg-hover: 252 165 165;
     --color-warning-fg: 251 191 36;
     --color-warning-border: 217 119 6;
+    /* The palette's own values: these hues were picked for this theme. */
+    --color-text-emerald-300: 110 231 183;
+    --color-text-emerald-400: 52 211 153;
+    --color-text-red-300: 252 165 165;
+    --color-text-red-400: 248 113 113;
+    --color-text-amber-300: 252 211 77;
+    --color-text-amber-400: 251 191 36;
+    --color-text-yellow-400: 250 204 21;
+    --color-text-orange-400: 251 146 60;
+    --color-text-sky-400: 56 189 248;
+    --color-text-blue-400: 96 165 250;
     color-scheme: dark;
   }
 
@@ -85,42 +139,6 @@
       "Helvetica Neue",
       Arial,
       sans-serif;
-  }
-}
-
-/* Light-mode tuning for status text shades.
-   The codebase uses *-300/400 hues that were chosen for legibility against
-   the dark page background. On a white-ish background they wash out — so
-   when the .dark class isn't present, swap to a darker shade of the same
-   hue. Backgrounds and borders use /10–/40 opacity tints and still work
-   fine in light mode, so they're left alone. */
-@layer utilities {
-  html:not(.dark) .text-emerald-400 {
-    color: rgb(5 150 105);
-  }
-  html:not(.dark) .text-emerald-300 {
-    color: rgb(4 120 87);
-  }
-  html:not(.dark) .text-red-400 {
-    color: rgb(220 38 38);
-  }
-  html:not(.dark) .text-red-300 {
-    color: rgb(185 28 28);
-  }
-  html:not(.dark) .text-amber-400\/80 {
-    color: rgb(180 83 9 / 0.95);
-  }
-  html:not(.dark) .text-amber-400\/90 {
-    color: rgb(180 83 9);
-  }
-  html:not(.dark) .text-yellow-400 {
-    color: rgb(202 138 4);
-  }
-  html:not(.dark) .hover\:text-red-300:hover {
-    color: rgb(185 28 28);
-  }
-  html:not(.dark) .hover\:text-emerald-300:hover {
-    color: rgb(4 120 87);
   }
 }
 
@@ -147,7 +165,7 @@
      were `text-fg-subtle`, which made them fainter than their harmless
      neighbours. */
   .link-danger {
-    @apply text-danger-fg hover:text-danger-hover hover:underline underline-offset-2 transition-colors disabled:opacity-50 disabled:no-underline disabled:cursor-not-allowed;
+    @apply text-danger-fg hover:text-danger-fg-hover hover:underline underline-offset-2 transition-colors disabled:opacity-50 disabled:no-underline disabled:cursor-not-allowed;
   }
   .input {
     @apply w-full rounded-md bg-bg-elevated border border-border px-3 py-2 text-sm text-fg placeholder:text-fg-subtle focus:outline-none focus:ring-2 focus:ring-accent;

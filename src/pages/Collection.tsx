@@ -856,7 +856,7 @@ function CollectionItemRow({
               </div>
             )}
             {duplicateOf && (
-              <div className="text-xs text-amber-400/80 mt-1">
+              <div className="text-xs text-amber-400 mt-1">
                 diecastregistry.com now lists this car too — you have a synced
                 copy of it. Remove whichever you don&apos;t want.
               </div>
@@ -878,7 +878,7 @@ function CollectionItemRow({
                   "enriched" — the stub warning would be permanent and would
                   be telling the user to fix something that isn't broken. */}
               {!item.enriched && !item.is_local && (
-                <span className="text-xs text-amber-400/80">
+                <span className="text-xs text-amber-400">
                   stub — needs registry sync
                 </span>
               )}

@@ -108,6 +108,14 @@ Severity picks the confirmation, form picks the class. Don't couple them — a s
 
 Colours come from `--color-danger` / `--color-danger-hover` / `--color-danger-fg` in `index.css`, which is the one red ramp; `danger` is wired into `tailwind.config.js` like `accent`. `danger-fg` differs per theme because red-600 is unreadable on the dark page background.
 
+**Every text colour clears 4.5:1 on every surface, in both themes.** The `fg` ramp (`fg` / `fg-muted` / `fg-subtle` / `fg-faint`) is four levels of *emphasis*, not of legibility — `fg-faint` carries timestamps and 10px labels, so it is held to the same bar as body text. Three rules follow, all checked by `src/lib/contrast.test.ts`, which computes the ratios from `index.css`:
+
+- *A fill and its text are different tokens.* `accent` / `danger` sit behind white button text; `accent-fg` / `danger-fg` are the same intent as text on the page. `text-accent` is routed to `accent-fg` in `tailwind.config.js`, so there is nothing to remember at a call site — but a new solid fill needs its own `-fg` partner rather than being reused as text.
+- *A palette shade used as text needs a value per theme.* `text-emerald-400` reads on the dark page and is illegible on white, so the shades in `THEMED_TEXT_SHADES` resolve through `--color-text-*` variables. Using a new one means adding it there and to both theme blocks; a raw `text-sky-500` fails the test.
+- *Never dim text with an alpha* (`text-amber-400/80`, `opacity-80` on a label). It is a contrast cut the token check can't see. For quieter text, step down the `fg` ramp.
+
+Whole-row dimming for inactive content (ended listings, archived groups) is the one deliberate exception, and is kept at `opacity-75` or above.
+
 **Settings is tabbed** (DCH-21). `SETTINGS_TABS` in `src/pages/Settings.tsx` is the source of truth; the active tab persists to `localStorage["settings.tab"]` and is validated by `isSettingsTab` on read, so a renamed or removed tab falls back rather than rendering an empty screen. Each concern is its own `.card` — when adding a setting, file it by what it *is* (a credential, a sync control, a search preference), not by which integration it arrived with. That mixing is what the ticket existed to undo.
 
 **Card collapse state is a shared, persisted store.** `useMinimized(key, defaultMinimized?)` from `@/lib/minimized`, keyed `"<kind>:<id>"`, so the same entity stays collapsed everywhere it appears. It holds an explicit `key -> boolean` map, not a set of collapsed keys: absence means "no opinion, use the caller's default", which is what lets Saved Listings default to collapsed (DCH-20) while Collection and Registry default to open. Changing the storage shape needs a migration — see the v1 handling and its tests.
