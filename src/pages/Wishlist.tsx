@@ -27,6 +27,18 @@ import {
   type ExportFormat,
 } from "@/lib/exportFormat";
 import { DCR_BASE } from "@/lib/dcr";
+import { ValueRangeFilter } from "@/components/ValueRangeFilter";
+import {
+  DEFAULT_WISHLIST_SORT,
+  WISHLIST_SORT_OPTIONS,
+  dragRankBlockedReason,
+  filterWishlist,
+  rankWishlistEntries,
+  sortWishlist,
+  wishlistFiltersActive,
+  wishlistSortLabel,
+  type WishlistSortMode,
+} from "@/lib/wishlistView";
 
 const IMG_CLASS: Record<ImageSize, string> = {
   sm: "w-24 h-24",
@@ -80,37 +92,55 @@ export function Wishlist() {
   /** Free-text filter over the fields a card already shows. DCH-35: this
    *  screen had none, so a long wishlist could only be scanned by eye. */
   const [searchText, setSearchText] = useState("");
+  const [retailMin, setRetailMin] = useState("");
+  const [retailMax, setRetailMax] = useState("");
+  const [wholesaleMin, setWholesaleMin] = useState("");
+  const [wholesaleMax, setWholesaleMax] = useState("");
+  /** How the list is ordered on screen. Only ever a view: the stack rank is
+   *  the list's own order and no sort writes to it. Like the filters, this
+   *  belongs to the screen rather than to a list, so it carries across a
+   *  list switch — and, as on Registry search, it isn't persisted. */
+  const [sortMode, setSortMode] = useState<WishlistSortMode>(
+    DEFAULT_WISHLIST_SORT,
+  );
 
   const activeList = lists?.find((l) => l.wishlist_id === activeId) ?? null;
 
-  const filtersActive = searchText.trim() !== "";
+  const filterInputs = useMemo(
+    () => ({
+      q: searchText,
+      retailMin,
+      retailMax,
+      wholesaleMin,
+      wholesaleMax,
+    }),
+    [searchText, retailMin, retailMax, wholesaleMin, wholesaleMax],
+  );
+  const filtersActive = wishlistFiltersActive(filterInputs);
+
+  function clearFilters() {
+    setSearchText("");
+    setRetailMin("");
+    setRetailMax("");
+    setWholesaleMin("");
+    setWholesaleMax("");
+  }
+
+  /** Why drag-to-rank is off, or null when the screen is showing the whole
+   *  list in rank order — the only view a drag can be written back from.
+   *  See `dragRankBlockedReason`. */
+  const dragBlocked = dragRankBlockedReason(sortMode, filtersActive);
+  const reorderable = dragBlocked === null;
 
   /** Entries carry their unfiltered rank, because the number shown on a card
-   *  is its stack-rank in the list — not its position in whatever subset a
-   *  search happens to show. */
-  const ranked = useMemo(
-    () => (entries ?? []).map((entry, i) => ({ entry, rank: i + 1 })),
-    [entries],
-  );
+   *  is its stack-rank in the list — not its position in whatever subset or
+   *  ordering happens to be on screen. */
+  const ranked = useMemo(() => rankWishlistEntries(entries ?? []), [entries]);
 
-  const visible = useMemo(() => {
-    const q = searchText.trim().toLowerCase();
-    if (!q) return ranked;
-    return ranked.filter(({ entry }) =>
-      [
-        entry.driver_name,
-        entry.scheme_text,
-        entry.oem,
-        entry.brand,
-        entry.scale,
-        entry.make,
-        entry.notes,
-        entry.year === null ? null : String(entry.year),
-      ]
-        .filter(Boolean)
-        .some((f) => (f as string).toLowerCase().includes(q)),
-    );
-  }, [ranked, searchText]);
+  const visible = useMemo(
+    () => sortWishlist(filterWishlist(ranked, filterInputs), sortMode),
+    [ranked, filterInputs, sortMode],
+  );
 
   // Auto-scroll the pane while a drag hovers near its top or bottom edge.
   // dragover only fires over our own elements, so track the cursor with a
@@ -287,6 +317,7 @@ export function Wishlist() {
   /** Live-reorder the local list while the dragged card hovers another
    *  card. Nothing is persisted until the drag ends. */
   function onDragOverEntry(overId: number) {
+    if (!reorderable) return;
     if (draggingId === null || draggingId === overId) return;
     setEntries((prev) => {
       if (!prev) return prev;
@@ -527,14 +558,50 @@ export function Wishlist() {
         </div>
       ) : (
         <>
-          <FilterCard active={filtersActive} onClear={() => setSearchText("")}>
-            <input
-              type="text"
-              className="input"
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              placeholder="Search driver, scheme, year, OEM, brand, scale, notes…"
-            />
+          <FilterCard active={filtersActive} onClear={clearFilters}>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                className="input flex-1"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                placeholder="Search driver, scheme, year, OEM, brand, scale, notes…"
+                aria-label="Search this wishlist"
+              />
+              <label className="flex items-center gap-1 text-xs shrink-0">
+                <span className="text-fg-subtle">Sort:</span>
+                <select
+                  className="input !w-auto"
+                  value={sortMode}
+                  onChange={(e) =>
+                    setSortMode(e.target.value as WishlistSortMode)
+                  }
+                  title="Sort entries"
+                >
+                  {WISHLIST_SORT_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-fg-subtle">
+              <ValueRangeFilter
+                label="Retail"
+                min={retailMin}
+                max={retailMax}
+                onMin={setRetailMin}
+                onMax={setRetailMax}
+              />
+              <ValueRangeFilter
+                label="Wholesale"
+                min={wholesaleMin}
+                max={wholesaleMax}
+                onMin={setWholesaleMin}
+                onMax={setWholesaleMax}
+              />
+            </div>
           </FilterCard>
 
           <div className="text-xs text-fg-subtle">
@@ -544,21 +611,35 @@ export function Wishlist() {
               "entry",
               "entries",
             )}
-            {entries.length > 1 && !filtersActive && (
+            {entries.length > 1 && reorderable && (
               <span className="ml-2 text-fg-faint">
                 Drag the ⠿ handle to stack-rank by priority.
               </span>
             )}
-            {filtersActive && (
+            {sortMode !== "rank" ? (
               <span className="ml-2 text-fg-faint">
-                Reordering is off while a search is active — a drag would
-                rewrite the order using only the entries you can see.
+                Sorted by {wishlistSortLabel(sortMode)}, so dragging is off —
+                each card's # is still its stack rank.{" "}
+                <button
+                  type="button"
+                  className="text-accent hover:underline"
+                  onClick={() => setSortMode(DEFAULT_WISHLIST_SORT)}
+                >
+                  Sort by stack rank
+                </button>
               </span>
+            ) : (
+              filtersActive && (
+                <span className="ml-2 text-fg-faint">
+                  Dragging is off while a filter is active — a drag would
+                  rewrite the order using only the entries you can see.
+                </span>
+              )
             )}
           </div>
 
           {visible.length === 0 ? (
-            <FilteredEmpty onClear={() => setSearchText("")} noun="entries" />
+            <FilteredEmpty onClear={clearFilters} noun="entries" />
           ) : (
             <ul className="space-y-2" ref={listRef}>
               {visible.map(({ entry, rank }) => (
@@ -566,7 +647,7 @@ export function Wishlist() {
                   key={entry.entry_id}
                   entry={entry}
                   rank={rank}
-                  reorderable={!filtersActive}
+                  dragBlocked={dragBlocked}
                   total={entries.length}
                   otherLists={(lists ?? []).filter(
                     (l) => l.wishlist_id !== activeId,
@@ -617,7 +698,7 @@ export function Wishlist() {
 function WishlistCard({
   entry,
   rank,
-  reorderable,
+  dragBlocked,
   total,
   otherLists,
   onMove,
@@ -637,9 +718,11 @@ function WishlistCard({
   entry: WishlistEntry;
   /** 1-based display position = stack-rank priority. */
   rank: number;
-  /** Off while a search is active: dragging would reorder using only the
-   *  visible subset and write that partial order back. */
-  reorderable: boolean;
+  /** Why this card can't be dragged, or null when it can. Set while a
+   *  filter or a non-rank sort is on screen: a drag would write back an
+   *  order built from a view that isn't the rank order. The top/bottom
+   *  jumps stay live either way — they act on the whole list. */
+  dragBlocked: string | null;
   /** Total entries — for disabling the top/bottom jumps at the ends. */
   total: number;
   /** The other wishlists this entry could move to. */
@@ -664,6 +747,7 @@ function WishlistCard({
   const [minimized, toggleMinimized] = useMinimized(
     `wishlist:${entry.entry_id}`,
   );
+  const reorderable = dragBlocked === null;
 
   async function onSaveNotes() {
     setSavingNotes(true);
@@ -707,7 +791,9 @@ function WishlistCard({
             onClick={onSendTop}
             disabled={rank === 1}
             className="text-fg-faint hover:text-fg-muted disabled:opacity-30 disabled:hover:text-fg-faint px-1"
-            title="Send to top"
+            title={
+              reorderable ? "Send to top" : "Make this #1 in the stack rank"
+            }
             aria-label="Send to top"
           >
             <ToLineIcon direction="up" />
@@ -731,11 +817,7 @@ function WishlistCard({
                 ? "cursor-grab active:cursor-grabbing hover:text-fg-muted"
                 : "opacity-30 cursor-default"
             }`}
-            title={
-              reorderable
-                ? "Drag to change priority"
-                : "Clear the search to reorder"
-            }
+            title={dragBlocked ?? "Drag to change priority"}
             aria-label="Drag to change priority"
           >
             <GripIcon />
@@ -745,7 +827,11 @@ function WishlistCard({
             onClick={onSendBottom}
             disabled={rank === total}
             className="text-fg-faint hover:text-fg-muted disabled:opacity-30 disabled:hover:text-fg-faint px-1"
-            title="Send to bottom"
+            title={
+              reorderable
+                ? "Send to bottom"
+                : "Make this last in the stack rank"
+            }
             aria-label="Send to bottom"
           >
             <ToLineIcon direction="down" />

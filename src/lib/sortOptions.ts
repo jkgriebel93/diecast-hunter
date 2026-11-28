@@ -56,10 +56,10 @@ export function sortValue(field: string, dir: SortDirection): string {
 }
 
 /** A sort value that isn't a field ordering at all and so has no direction:
- *  the registry's own ordering, or eBay's relevance ranking. These stay as
- *  they are — inventing `relevance-desc` would imply an axis that doesn't
- *  exist. */
-export const NON_DIRECTIONAL = new Set(["registry", "best-match", ""]);
+ *  the registry's own ordering, eBay's relevance ranking, or a wishlist's
+ *  hand-dragged stack rank. These stay as they are — inventing
+ *  `relevance-desc` would imply an axis that doesn't exist. */
+export const NON_DIRECTIONAL = new Set(["registry", "best-match", "rank", ""]);
 
 /** eBay Browse API sort values. Not ours to rename — see the module note. */
 export const WIRE_SORTS = new Set([

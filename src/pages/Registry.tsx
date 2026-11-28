@@ -4,6 +4,7 @@ import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { describeError } from "@/lib/errors";
 import { Modal } from "@/components/Modal";
 import { ClearFiltersButton, FilteredEmpty } from "@/components/FilterCard";
+import { ValueRangeFilter } from "@/components/ValueRangeFilter";
 import { ExportMenu } from "@/components/ExportMenu";
 import {
   describeExport,
@@ -1083,45 +1084,6 @@ const RegistryResultCard = memo(function RegistryResultCard({
     </li>
   );
 });
-
-function ValueRangeFilter({
-  label,
-  min,
-  max,
-  onMin,
-  onMax,
-}: {
-  label: string;
-  min: string;
-  max: string;
-  onMin: (v: string) => void;
-  onMax: (v: string) => void;
-}) {
-  return (
-    <div className="flex items-center gap-1.5">
-      <span>{label} $</span>
-      <input
-        type="text"
-        inputMode="decimal"
-        className="input !w-16 !py-0.5 !text-[11px]"
-        value={min}
-        onChange={(e) => onMin(e.target.value)}
-        placeholder="min"
-        title={`Minimum ${label.toLowerCase()} value`}
-      />
-      <span>–</span>
-      <input
-        type="text"
-        inputMode="decimal"
-        className="input !w-16 !py-0.5 !text-[11px]"
-        value={max}
-        onChange={(e) => onMax(e.target.value)}
-        placeholder="max"
-        title={`Maximum ${label.toLowerCase()} value`}
-      />
-    </div>
-  );
-}
 
 function AddToGarageModal({
   target,
