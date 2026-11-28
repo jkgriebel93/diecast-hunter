@@ -16,6 +16,12 @@ import { resolveImageSrc } from "@/lib/imageUrl";
  * two cases are indistinguishable to the user and should look it. The
  * placeholder always occupies the row whether or not there's an image, which
  * keeps text aligned down a list.
+ *
+ * The box is square; the picture inside it is not made to be. It is scaled
+ * to fit whole (`object-contain`) at its own aspect ratio, on the same
+ * background the placeholder uses. Filling the square instead
+ * (`object-cover`) cut the nose and tail off every car, since nearly all of
+ * these photos are landscape — and the ends are where the paint scheme is.
  */
 export function Thumbnail({
   src,
@@ -59,7 +65,7 @@ export function Thumbnail({
       // check rejects. Sending no referrer at all is the reliable request.
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
-      className={`${box} object-cover`}
+      className={`${box} bg-bg object-contain`}
     />
   );
 }

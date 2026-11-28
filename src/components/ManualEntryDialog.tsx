@@ -408,7 +408,7 @@ export function ManualEntryDialog({
                 <img
                   src={previewSrc}
                   alt="Attached photo"
-                  className="h-24 w-24 rounded border border-border object-cover"
+                  className="h-24 w-24 rounded border border-border bg-bg object-contain"
                 />
               ) : (
                 <div className="flex h-24 w-24 items-center justify-center rounded border border-dashed border-border text-xs text-fg-subtle">
