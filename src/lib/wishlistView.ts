@@ -15,10 +15,12 @@ import { inRange, parseDollars } from "@/lib/registryResults";
 import { sortLabel } from "@/lib/sortOptions";
 import {
   EMPTY_YEAR_RANGE,
+  describeRange,
   inYearRange,
   isEmptyRange,
   type YearRange,
 } from "@/lib/yearRange";
+import type { FilterSummary } from "@/lib/filterPanel";
 
 /** `rank` is the no-axis mode (DCH-35 exemption, like Registry's
  *  `registry`): the order the user dragged the list into. Every other value
@@ -219,6 +221,84 @@ export function wishlistFiltersActive(inputs: WishlistFilterInputs): boolean {
     inputs.wholesaleMax !== "" ||
     facetsActive(inputs)
   );
+}
+
+/** Collapse key for the part of the filter card that folds away — the
+ *  pickers and the value bounds. One key for the screen, not one per list:
+ *  like the filters themselves, the card's shape belongs to the screen and
+ *  carries across a list switch. */
+export const WISHLIST_FILTERS_KEY = "filters:wishlist";
+
+/** What the collapsed section says when nothing in it is set. Not "Any",
+ *  which `filterPanel.ts` uses for a single untouched control: this header
+ *  stands in for eight of them, and "any" of what isn't answerable. */
+export const NO_WISHLIST_FILTERS_SUMMARY = "None set";
+
+/** A typed dollar bound as the summary shows it. The text is echoed as
+ *  typed (less a leading `$`) rather than parsed and reformatted, so the
+ *  header and the input can never disagree about what was entered. */
+function dollarText(s: string): string {
+  const t = s.trim();
+  return t.startsWith("$") ? t : `$${t}`;
+}
+
+function valueBoundSummary(
+  label: string,
+  min: string,
+  max: string,
+): string | null {
+  // Untrimmed, as `wishlistFiltersActive` tests them.
+  const hasMin = min !== "";
+  const hasMax = max !== "";
+  if (hasMin && hasMax) return `${label} ${dollarText(min)}–${dollarText(max)}`;
+  if (hasMin) return `${label} ${dollarText(min)} or more`;
+  if (hasMax) return `${label} up to ${dollarText(max)}`;
+  return null;
+}
+
+/**
+ * What the foldable half of the filter card is doing, for its header.
+ *
+ * Collapsing the pickers is only honest if the header then carries what
+ * they are set to — the same contract Saved Listings' sidebar sections
+ * hold (DCH-47). So every control in the section that is narrowing the
+ * list is named here, in the order it appears on screen. The search box is
+ * deliberately absent: it stays visible above the fold, and repeating it
+ * would make the header claim something is hidden that isn't.
+ *
+ * One pick is named, because the name is the whole answer; past one, a
+ * count ("Driver: 3 selected") says more in less room than a clipped list.
+ * Year can carry both picks and a span, which are additive, so it lists
+ * both.
+ *
+ * `active` follows `wishlistFiltersActive` control for control — a typed
+ * bound counts even when it doesn't parse — so the header's accent and the
+ * Clear filters control can't disagree.
+ */
+export function wishlistPanelSummary(
+  inputs: WishlistFilterInputs,
+): FilterSummary {
+  const parts: string[] = [];
+  for (const { key, label } of WISHLIST_FACETS) {
+    const picked = inputs.facets[key];
+    const bits: string[] = [];
+    if (picked.length === 1) bits.push(picked[0]);
+    else if (picked.length > 1) bits.push(`${picked.length} selected`);
+    if (key === "years") {
+      const span = describeRange(inputs.yearRange);
+      if (span !== null) bits.push(span);
+    }
+    if (bits.length > 0) parts.push(`${label}: ${bits.join(", ")}`);
+  }
+  for (const bound of [
+    valueBoundSummary("Retail", inputs.retailMin, inputs.retailMax),
+    valueBoundSummary("Wholesale", inputs.wholesaleMin, inputs.wholesaleMax),
+  ]) {
+    if (bound !== null) parts.push(bound);
+  }
+  return parts.length > 0
+    ? { text: parts.join(" · "), active: true }
+    : { text: NO_WISHLIST_FILTERS_SUMMARY, active: false };
 }
 
 /** Narrow the list. Returns the input array untouched when nothing is

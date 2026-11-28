@@ -57,6 +57,7 @@ import { WishlistPickerDialog } from "@/components/WishlistPickerDialog";
 import { ShareListingsDialog } from "@/components/ShareListingsDialog";
 import { describeWishlistAdd, type WishlistNotice } from "@/lib/wishlistNotice";
 import { ClearFiltersButton, FilteredEmpty } from "@/components/FilterCard";
+import { FilterSection } from "@/components/FilterSection";
 import { YearRangeFilter } from "@/components/YearRangeFilter";
 import {
   LISTING_FACETS,
@@ -5815,77 +5816,6 @@ function PanelChevronIcon({ direction }: { direction: "left" | "right" }) {
  *  panel a user shaped stays that shape. A collapsed facet with checked
  *  options wears a count badge — the DCH-35 contract holds whether or not
  *  the checkboxes are on screen. */
-/**
- * One collapsible section of the filter panel (DCH-47): a chevron, the
- * section's name, and — on the right — what it is currently filtering to.
- *
- * The whole header is the toggle rather than just the chevron. Every section
- * has one now, so a row of 10×10 glyphs would be ten small targets stacked
- * an inch apart; the label and summary are dead space otherwise.
- *
- * The chevron is drawn here rather than reusing `MinimizeToggle` because
- * that component is itself a `<button>`, and a button inside a button is
- * invalid HTML that browsers resolve by dropping one of them.
- */
-function FilterSection({
-  sectionKey,
-  label,
-  defaultCollapsed,
-  summary,
-  hint,
-  children,
-}: {
-  /** Facet key; namespaced into the shared collapse store by
-   *  `facetSectionKey`, so DCH-43's persisted choices carry over unchanged. */
-  sectionKey: string;
-  label: string;
-  defaultCollapsed: boolean;
-  summary: FilterSummary;
-  /** Tooltip for the section body, where one helps. */
-  hint?: string;
-  children: ReactNode;
-}) {
-  const [collapsed, toggleCollapsed] = useMinimized(
-    facetSectionKey("listings", sectionKey),
-    defaultCollapsed,
-  );
-  return (
-    <div title={hint}>
-      <button
-        type="button"
-        className="w-full flex items-center gap-1 py-0.5 rounded text-left hover:bg-bg-elevated"
-        onClick={toggleCollapsed}
-        aria-expanded={!collapsed}
-        title={`${collapsed ? "Expand" : "Collapse"} ${label} — ${summary.text}`}
-      >
-        <span
-          className={`shrink-0 w-3 text-[8px] leading-none text-fg-subtle transition-transform ${
-            collapsed ? "" : "rotate-90"
-          }`}
-          aria-hidden="true"
-        >
-          ▶
-        </span>
-        <span className="text-[10px] uppercase tracking-wide text-fg-subtle">
-          {label}
-        </span>
-        {/* The DCH-35 contract for a section whose control is out of sight:
-            accent whenever it is narrowing the list, so nothing that is
-            filtering can be silent. `min-w-0` is what lets it truncate
-            instead of shoving the label out of the panel. */}
-        <span
-          className={`ml-auto min-w-0 truncate text-[11px] ${
-            summary.active ? "text-accent" : "text-fg-subtle"
-          }`}
-        >
-          {summary.text}
-        </span>
-      </button>
-      <div className={collapsed ? "hidden" : "mt-1"}>{children}</div>
-    </div>
-  );
-}
-
 /** A section holding one control, looked up in `LISTING_CONTROL_SECTIONS` so
  *  its label and default collapse state live in the table with the facets'
  *  rather than at the call site. */
@@ -5901,7 +5831,7 @@ function ControlSection({
   const section = controlSection(sectionKey);
   return (
     <FilterSection
-      sectionKey={section.key}
+      storeKey={facetSectionKey("listings", section.key)}
       label={section.label}
       defaultCollapsed={section.defaultCollapsed}
       summary={summary}
@@ -5924,7 +5854,7 @@ function FacetList({
 }) {
   return (
     <FilterSection
-      sectionKey={facet.key}
+      storeKey={facetSectionKey("listings", facet.key)}
       label={facet.label}
       defaultCollapsed={facet.defaultCollapsed}
       summary={facetSummary(options, selected, facet.defaultSelected)}

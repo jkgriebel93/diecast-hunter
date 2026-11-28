@@ -19,6 +19,7 @@ import { useMinimized, MinimizeToggle } from "@/lib/minimized";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { Modal } from "@/components/Modal";
 import { FilterCard, FilteredEmpty } from "@/components/FilterCard";
+import { FilterSection } from "@/components/FilterSection";
 import { Thumbnail } from "@/components/Thumbnail";
 import { ExportMenu } from "@/components/ExportMenu";
 import {
@@ -35,6 +36,7 @@ import {
   DEFAULT_WISHLIST_SORT,
   EMPTY_WISHLIST_FACETS,
   WISHLIST_FACETS,
+  WISHLIST_FILTERS_KEY,
   WISHLIST_SORT_OPTIONS,
   dragRankBlockedReason,
   filterWishlist,
@@ -42,6 +44,7 @@ import {
   sortWishlist,
   wishlistFacetOptions,
   wishlistFiltersActive,
+  wishlistPanelSummary,
   wishlistSortLabel,
   type WishlistFacetSelection,
   type WishlistSortMode,
@@ -141,6 +144,12 @@ export function Wishlist() {
     ],
   );
   const filtersActive = wishlistFiltersActive(filterInputs);
+  /** What the foldable pickers are set to, for their header — the part of
+   *  the card that can be out of sight has to keep saying what it's doing. */
+  const panelSummary = useMemo(
+    () => wishlistPanelSummary(filterInputs),
+    [filterInputs],
+  );
 
   function clearFilters() {
     setSearchText("");
@@ -618,52 +627,64 @@ export function Wishlist() {
                 </select>
               </label>
             </div>
-            <div className="grid gap-x-4 gap-y-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 pt-2">
-              {WISHLIST_FACETS.map(({ key, label }) => (
-                <div key={key}>
-                  <label className="label">{label}</label>
-                  <MultiSelect
-                    options={facetOptions[key]}
-                    selected={facets[key]}
-                    onChange={(values) =>
-                      setFacets((f) => ({ ...f, [key]: values }))
-                    }
-                    placeholder="Any (type to search…)"
-                  />
-                  {key === "years" && (
-                    // Additive to the picks above, as on Registry search.
-                    <div className="mt-1.5">
-                      <div className="text-[11px] text-fg-subtle mb-1">
-                        …or a range
+            {/* Search and sort stay put; the pickers and value bounds fold
+                away so a long list isn't pushed a screen down by controls
+                that are mostly at rest. The header keeps saying what they
+                are set to, and Clear filters sits outside the fold. */}
+            <FilterSection
+              storeKey={WISHLIST_FILTERS_KEY}
+              label="More filters"
+              defaultCollapsed={false}
+              summary={panelSummary}
+              wrapSummary
+            >
+              <div className="grid gap-x-4 gap-y-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 pt-1">
+                {WISHLIST_FACETS.map(({ key, label }) => (
+                  <div key={key}>
+                    <label className="label">{label}</label>
+                    <MultiSelect
+                      options={facetOptions[key]}
+                      selected={facets[key]}
+                      onChange={(values) =>
+                        setFacets((f) => ({ ...f, [key]: values }))
+                      }
+                      placeholder="Any (type to search…)"
+                    />
+                    {key === "years" && (
+                      // Additive to the picks above, as on Registry search.
+                      <div className="mt-1.5">
+                        <div className="text-[11px] text-fg-subtle mb-1">
+                          …or a range
+                        </div>
+                        <YearRangeFilter
+                          id="wishlist-year"
+                          years={facetOptions.years.map((y) => y.value)}
+                          value={yearRange}
+                          onChange={setYearRange}
+                          compact
+                        />
                       </div>
-                      <YearRangeFilter
-                        id="wishlist-year"
-                        years={facetOptions.years.map((y) => y.value)}
-                        value={yearRange}
-                        onChange={setYearRange}
-                        compact
-                      />
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 text-xs text-fg-subtle">
-              <ValueRangeFilter
-                label="Retail"
-                min={retailMin}
-                max={retailMax}
-                onMin={setRetailMin}
-                onMax={setRetailMax}
-              />
-              <ValueRangeFilter
-                label="Wholesale"
-                min={wholesaleMin}
-                max={wholesaleMax}
-                onMin={setWholesaleMin}
-                onMax={setWholesaleMax}
-              />
-            </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-3 text-xs text-fg-subtle">
+                <ValueRangeFilter
+                  label="Retail"
+                  min={retailMin}
+                  max={retailMax}
+                  onMin={setRetailMin}
+                  onMax={setRetailMax}
+                />
+                <ValueRangeFilter
+                  label="Wholesale"
+                  min={wholesaleMin}
+                  max={wholesaleMax}
+                  onMin={setWholesaleMin}
+                  onMax={setWholesaleMax}
+                />
+              </div>
+            </FilterSection>
           </FilterCard>
 
           <div className="text-xs text-fg-subtle">

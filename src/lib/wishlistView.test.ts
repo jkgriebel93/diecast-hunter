@@ -13,6 +13,7 @@ import {
   sortWishlist,
   wishlistFacetOptions,
   wishlistFiltersActive,
+  wishlistPanelSummary,
   wishlistSortLabel,
   type WishlistSortMode,
 } from "./wishlistView";
@@ -330,6 +331,92 @@ describe("filterWishlist with facet picks", () => {
       facets: { ...EMPTY_WISHLIST_FACETS, drivers: ["Dale Earnhardt"] },
     });
     expect(hits.map((r) => r.rank)).toEqual([2, 4]);
+  });
+});
+
+describe("wishlistPanelSummary", () => {
+  const summary = (
+    over: Partial<typeof EMPTY_WISHLIST_FILTERS> = {},
+    facets: Partial<typeof EMPTY_WISHLIST_FACETS> = {},
+  ) =>
+    wishlistPanelSummary({
+      ...EMPTY_WISHLIST_FILTERS,
+      ...over,
+      facets: { ...EMPTY_WISHLIST_FACETS, ...facets },
+    });
+
+  it("is quiet when nothing in the section is set", () => {
+    expect(summary()).toEqual({ text: "None set", active: false });
+  });
+
+  it("leaves the search box out — it is never the hidden part", () => {
+    expect(summary({ q: "earnhardt" })).toEqual({
+      text: "None set",
+      active: false,
+    });
+  });
+
+  it("names a single pick and counts several", () => {
+    expect(summary({}, { drivers: ["Jeff Gordon"] })).toEqual({
+      text: "Driver: Jeff Gordon",
+      active: true,
+    });
+    expect(
+      summary({}, { drivers: ["Jeff Gordon", "Dale Earnhardt"] }).text,
+    ).toBe("Driver: 2 selected");
+  });
+
+  it("reports year picks and a year span together, since they add", () => {
+    expect(summary({ yearRange: { from: 1998, to: 2003 } }).text).toBe(
+      "Year: 1998–2003",
+    );
+    expect(
+      summary({ yearRange: { from: 1998, to: null } }, { years: ["2010"] })
+        .text,
+    ).toBe("Year: 2010, 1998 or later");
+  });
+
+  it("words a value bound by which ends are set", () => {
+    expect(summary({ retailMin: "50", retailMax: "100" }).text).toBe(
+      "Retail $50–$100",
+    );
+    expect(summary({ retailMin: "$50" }).text).toBe("Retail $50 or more");
+    expect(summary({ wholesaleMax: " 25 " }).text).toBe("Wholesale up to $25");
+  });
+
+  it("lists every narrowing control in on-screen order", () => {
+    expect(
+      summary(
+        { wholesaleMin: "5", retailMax: "100" },
+        { makes: ["Chevrolet"], scales: ["1:24", "1:64"] },
+      ),
+    ).toEqual({
+      text: "Scale: 2 selected · Make: Chevrolet · Retail up to $100 · Wholesale $5 or more",
+      active: true,
+    });
+  });
+
+  it("agrees with wishlistFiltersActive about every control it covers", () => {
+    // The header's accent and the Clear filters control must never
+    // disagree: a section reading "None set" under a visible Clear filters
+    // would be hiding the very thing Clear is offering to undo.
+    const cases: Partial<typeof EMPTY_WISHLIST_FILTERS>[] = [
+      { retailMin: "5" },
+      { retailMax: "5" },
+      { wholesaleMin: "5" },
+      { wholesaleMax: "5" },
+      { retailMin: "abc" },
+      { yearRange: { from: null, to: 2001 } },
+      ...WISHLIST_FACETS.map(({ key }) => ({
+        facets: { ...EMPTY_WISHLIST_FACETS, [key]: ["x"] },
+      })),
+    ];
+    for (const over of cases) {
+      const inputs = { ...EMPTY_WISHLIST_FILTERS, ...over };
+      expect(wishlistPanelSummary(inputs).active, JSON.stringify(over)).toBe(
+        wishlistFiltersActive(inputs),
+      );
+    }
   });
 });
 
