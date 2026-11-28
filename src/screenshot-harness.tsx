@@ -47,6 +47,7 @@ import type {
   ShareRecord,
   ShareStatus,
   WishlistBulkAddResult,
+  WishlistCopyResult,
   WishlistEntry,
   WishlistInfo,
 } from "./lib/tauri";
@@ -606,14 +607,22 @@ const RESULTS: Record<string, unknown> = {
 // typing it would mean exporting a bridge type the app itself never needs.
 (window as any).__TAURI_INTERNALS__ = {
   invoke: (cmd: string, args?: Record<string, unknown>) =>
-    // The one arg-sensitive stub: registry form options come back per field.
+    // The arg-sensitive stubs: registry form options come back per field,
+    // and a wishlist copy reports as many entries as it was handed — a fixed
+    // count would caption a five-entry copy "Copied 1 entry".
     cmd === "list_registry_form_options"
       ? Promise.resolve(
           REGISTRY_FORM_OPTIONS[(args?.field as string) ?? ""] ?? [],
         )
-      : cmd in RESULTS
-        ? Promise.resolve(RESULTS[cmd])
-        : Promise.reject(new Error(`unstubbed command: ${cmd}`)),
+      : cmd === "copy_wishlist_entries"
+        ? Promise.resolve<WishlistCopyResult>({
+            copied: ((args?.entryIds as number[]) ?? []).length,
+            already_present: 0,
+            missing: 0,
+          })
+        : cmd in RESULTS
+          ? Promise.resolve(RESULTS[cmd])
+          : Promise.reject(new Error(`unstubbed command: ${cmd}`)),
   transformCallback: () => 0,
   unregisterCallback: () => {},
   convertFileSrc: (p: string) => p,

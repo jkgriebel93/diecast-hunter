@@ -2876,6 +2876,18 @@ pub async fn move_wishlist_entry(
     wishlist::move_entry(&state.db.pool, entry_id, wishlist_id).await
 }
 
+/// Copy entries (with their notes and linked listings) to another list,
+/// leaving the originals in place. Entries the target already has are
+/// skipped and counted, not rejected.
+#[tauri::command]
+pub async fn copy_wishlist_entries(
+    state: State<'_, AppState>,
+    entry_ids: Vec<i64>,
+    wishlist_id: i64,
+) -> AppResult<wishlist::WishlistCopyResult> {
+    wishlist::copy_entries(&state.db.pool, &entry_ids, wishlist_id).await
+}
+
 #[tauri::command]
 pub async fn set_wishlist_notes(
     state: State<'_, AppState>,

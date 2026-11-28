@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { describeWishlistAdd } from "./wishlistNotice";
-import type { WishlistBulkAddResult } from "./tauri";
+import { describeWishlistAdd, describeWishlistCopy } from "./wishlistNotice";
+import type { WishlistBulkAddResult, WishlistCopyResult } from "./tauri";
 
 const result = (over: Partial<WishlistBulkAddResult> = {}) => ({
   linked: 0,
@@ -101,5 +101,74 @@ describe("describeWishlistAdd", () => {
     // DCH-34: thousands separators everywhere, never a bare String(n).
     const n = describeWishlistAdd(result({ linked: 1234 }), "Hunts");
     expect(n.message).toContain("1,234");
+  });
+});
+
+describe("describeWishlistCopy", () => {
+  const copy = (over: Partial<WishlistCopyResult> = {}) => ({
+    copied: 0,
+    already_present: 0,
+    missing: 0,
+    ...over,
+  });
+
+  it("reports a clean copy as success, naming the target", () => {
+    expect(describeWishlistCopy(copy({ copied: 3 }), "Grails")).toEqual({
+      tone: "success",
+      message: 'Copied 3 entries to "Grails".',
+    });
+  });
+
+  it("singularizes one entry", () => {
+    expect(describeWishlistCopy(copy({ copied: 1 }), "Grails").message).toBe(
+      'Copied 1 entry to "Grails".',
+    );
+  });
+
+  it("stays success when some were already on the target", () => {
+    // The car is on that list either way, which is what was asked for.
+    expect(
+      describeWishlistCopy(copy({ copied: 2, already_present: 1 }), "Grails"),
+    ).toEqual({
+      tone: "success",
+      message: 'Copied 2 entries to "Grails" (1 already there).',
+    });
+  });
+
+  it("explains a copy where everything was already there", () => {
+    const n = describeWishlistCopy(copy({ already_present: 1 }), "Grails");
+    expect(n.tone).toBe("success");
+    expect(n.message).toBe('Already on "Grails" — 1 entry, nothing to copy.');
+    expect(n.message).not.toContain("Copied 0");
+  });
+
+  it("turns warning when a source entry had vanished", () => {
+    expect(
+      describeWishlistCopy(copy({ copied: 2, missing: 1 }), "Grails"),
+    ).toEqual({
+      tone: "warning",
+      message: 'Copied 2 entries to "Grails" (1 entry no longer exists).',
+    });
+    expect(describeWishlistCopy(copy({ missing: 2 }), "Grails")).toEqual({
+      tone: "warning",
+      message: 'Nothing copied to "Grails" — 2 entries no longer exist.',
+    });
+  });
+
+  it("reports every bucket when all three are non-zero", () => {
+    expect(
+      describeWishlistCopy(
+        copy({ copied: 4, already_present: 2, missing: 1 }),
+        "Grails",
+      ).message,
+    ).toBe(
+      'Copied 4 entries to "Grails" (2 already there, 1 entry no longer exists).',
+    );
+  });
+
+  it("formats counts through the shared helper", () => {
+    expect(
+      describeWishlistCopy(copy({ copied: 1234 }), "Grails").message,
+    ).toContain("1,234");
   });
 });

@@ -471,6 +471,11 @@ export const api = {
     invoke<void>("remove_wishlist_entry", { entryId }),
   moveWishlistEntry: (entryId: number, wishlistId: number) =>
     invoke<void>("move_wishlist_entry", { entryId, wishlistId }),
+  copyWishlistEntries: (entryIds: number[], wishlistId: number) =>
+    invoke<WishlistCopyResult>("copy_wishlist_entries", {
+      entryIds,
+      wishlistId,
+    }),
   setWishlistNotes: (entryId: number, notes: string | null) =>
     invoke<void>("set_wishlist_notes", { entryId, notes }),
   linkListingToWishlist: (entryId: number, listingId: number) =>
@@ -593,6 +598,16 @@ export interface WishlistBulkAddResult {
   entries_created: number;
   /** Listings with no registry match, which can't be represented as a wish. */
   skipped_no_match: number;
+}
+
+/** Outcome of copying entries from one wishlist to another. */
+export interface WishlistCopyResult {
+  /** Entries newly created on the target list. */
+  copied: number;
+  /** Entries the target already had — skipped, and left as they were. */
+  already_present: number;
+  /** Source entries that were gone by the time the copy ran. */
+  missing: number;
 }
 
 /** A saved listing linked to a wishlist entry as a purchase candidate. */

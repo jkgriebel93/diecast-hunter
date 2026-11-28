@@ -442,6 +442,163 @@ pub async fn move_entry(
     Ok(())
 }
 
+/// What happened to one entry in a copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryCopyOutcome {
+    Copied,
+    /// The target list already has that diecast. A no-op, not an error —
+    /// and the target's own notes and candidates are left exactly as they
+    /// were, because overwriting them is not what "copy" promises.
+    AlreadyPresent,
+    /// The source entry is gone (removed in another pane since the screen
+    /// last loaded). Nothing to copy.
+    Missing,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct WishlistCopyResult {
+    /// Entries newly created on the target list.
+    pub copied: i64,
+    /// Entries the target list already had — skipped without erroring.
+    pub already_present: i64,
+    /// Source entries that no longer exist.
+    pub missing: i64,
+}
+
+/// Counting, split out from the SQL so it can be tested — same reason as
+/// [`tally_wish_outcomes`]: every outcome gets its own bucket, so a skip can
+/// never be absorbed into a count that reads as success.
+pub fn tally_copy_outcomes(outcomes: &[EntryCopyOutcome]) -> WishlistCopyResult {
+    let mut out = WishlistCopyResult::default();
+    for outcome in outcomes {
+        match outcome {
+            EntryCopyOutcome::Copied => out.copied += 1,
+            EntryCopyOutcome::AlreadyPresent => out.already_present += 1,
+            EntryCopyOutcome::Missing => out.missing += 1,
+        }
+    }
+    out
+}
+
+/// Copy entries to another list, in one transaction. The originals stay
+/// where they are — this is [`move_entry`] without the leaving.
+///
+/// A copy carries what a move carries: the notes and the linked candidate
+/// listings. The two entries are independent afterwards; editing one's notes
+/// or unlinking one's candidate doesn't touch the other.
+///
+/// Copies join at the bottom of the target's stack rank, in the order they
+/// hold on their own list. That order is read from the rows rather than
+/// taken from `entry_ids`, because the caller may be showing the list
+/// sorted by year — and "by year" is a view, not a priority (the same
+/// reasoning that turns drag-to-rank off under a sort).
+///
+/// A batch rather than one id so the screen's "copy everything shown" is a
+/// single round trip that can't be left half-applied.
+pub async fn copy_entries(
+    pool: &SqlitePool,
+    entry_ids: &[i64],
+    target_wishlist_id: i64,
+) -> AppResult<WishlistCopyResult> {
+    // Checked up front so a stale list id is an error even when there is
+    // nothing to copy, matching add_listings.
+    let (exists,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM wishlists WHERE id = ?")
+        .bind(target_wishlist_id)
+        .fetch_one(pool)
+        .await?;
+    if exists == 0 {
+        return Err(AppError::Config("wishlist no longer exists".into()));
+    }
+    if entry_ids.is_empty() {
+        return Ok(WishlistCopyResult::default());
+    }
+
+    let now = Utc::now().timestamp();
+    let mut tx = pool.begin().await?;
+    let mut outcomes = Vec::with_capacity(entry_ids.len());
+
+    struct Source {
+        entry_id: i64,
+        registry_entry_id: i64,
+        notes: Option<String>,
+        sort_rank: i64,
+        added_at: i64,
+    }
+    let mut sources: Vec<Source> = Vec::with_capacity(entry_ids.len());
+    let mut seen = std::collections::HashSet::new();
+    for &entry_id in entry_ids {
+        // A repeated id would otherwise report its second pass as "already
+        // there" — true, but only because of the first.
+        if !seen.insert(entry_id) {
+            continue;
+        }
+        let row: Option<(i64, Option<String>, i64, i64)> = sqlx::query_as(
+            "SELECT registry_entry_id, notes, sort_rank, added_at
+             FROM wishlist_entries WHERE id = ?",
+        )
+        .bind(entry_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        match row {
+            Some((registry_entry_id, notes, sort_rank, added_at)) => sources.push(Source {
+                entry_id,
+                registry_entry_id,
+                notes,
+                sort_rank,
+                added_at,
+            }),
+            None => outcomes.push(EntryCopyOutcome::Missing),
+        }
+    }
+    // The ORDER BY `list` uses, so "the order they hold on their own list"
+    // means the order the user actually sees there.
+    sources.sort_by_key(|s| {
+        (
+            s.sort_rank,
+            std::cmp::Reverse(s.added_at),
+            std::cmp::Reverse(s.entry_id),
+        )
+    });
+
+    for source in &sources {
+        let res = sqlx::query(
+            "INSERT INTO wishlist_entries
+                (wishlist_id, registry_entry_id, notes, added_at, sort_rank)
+             VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_rank) + 1, 0)
+                                  FROM wishlist_entries WHERE wishlist_id = ?))
+             ON CONFLICT(wishlist_id, registry_entry_id) DO NOTHING",
+        )
+        .bind(target_wishlist_id)
+        .bind(source.registry_entry_id)
+        .bind(&source.notes)
+        .bind(now)
+        .bind(target_wishlist_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(map_fk_violation)?;
+        if res.rows_affected() == 0 {
+            outcomes.push(EntryCopyOutcome::AlreadyPresent);
+            continue;
+        }
+
+        // `linked_at` is carried over rather than reset: candidates list
+        // oldest link first, and the copy should read in the same order.
+        sqlx::query(
+            "INSERT INTO wishlist_entry_listings (entry_id, listing_id, linked_at)
+             SELECT ?, listing_id, linked_at
+             FROM wishlist_entry_listings WHERE entry_id = ?",
+        )
+        .bind(res.last_insert_rowid())
+        .bind(source.entry_id)
+        .execute(&mut *tx)
+        .await?;
+        outcomes.push(EntryCopyOutcome::Copied);
+    }
+
+    tx.commit().await?;
+    Ok(tally_copy_outcomes(&outcomes))
+}
+
 /// Replace the entry's notes. Empty/whitespace-only clears them.
 pub async fn set_notes(pool: &SqlitePool, entry_id: i64, notes: Option<String>) -> AppResult<()> {
     let notes = notes
@@ -740,5 +897,253 @@ mod tests {
     fn entries_created_never_exceeds_linked() {
         let out = tally_wish_outcomes(&[linked(true), linked(true), linked(false)]);
         assert!(out.entries_created <= out.linked);
+    }
+
+    #[test]
+    fn copy_tally_counts_each_outcome_in_its_own_bucket() {
+        let out = tally_copy_outcomes(&[
+            EntryCopyOutcome::Copied,
+            EntryCopyOutcome::Copied,
+            EntryCopyOutcome::AlreadyPresent,
+            EntryCopyOutcome::Missing,
+        ]);
+        assert_eq!(
+            out,
+            WishlistCopyResult {
+                copied: 2,
+                already_present: 1,
+                missing: 1,
+            }
+        );
+    }
+
+    mod copy_entries {
+        use super::*;
+        use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+        use std::str::FromStr;
+
+        /// The seeded default list from migration 0019.
+        const SOURCE: i64 = 1;
+
+        async fn migrated_pool() -> SqlitePool {
+            let opts = SqliteConnectOptions::from_str("sqlite::memory:")
+                .unwrap()
+                .foreign_keys(true);
+            let pool = SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect_with(opts)
+                .await
+                .expect("open in-memory db");
+            sqlx::migrate!("./migrations")
+                .run(&pool)
+                .await
+                .expect("run migrations");
+            pool
+        }
+
+        async fn registry_entry(pool: &SqlitePool, guid: &str) -> i64 {
+            sqlx::query("INSERT INTO registry_entries (external_id, fetched_at) VALUES (?, 1)")
+                .bind(guid)
+                .execute(pool)
+                .await
+                .unwrap()
+                .last_insert_rowid()
+        }
+
+        /// A wish on `wishlist_id` at an explicit rank, so a test can make
+        /// rank order and id order disagree.
+        async fn wish(
+            pool: &SqlitePool,
+            wishlist_id: i64,
+            registry_entry_id: i64,
+            sort_rank: i64,
+            notes: Option<&str>,
+        ) -> i64 {
+            sqlx::query(
+                "INSERT INTO wishlist_entries
+                    (wishlist_id, registry_entry_id, notes, added_at, sort_rank)
+                 VALUES (?, ?, ?, 1, ?)",
+            )
+            .bind(wishlist_id)
+            .bind(registry_entry_id)
+            .bind(notes)
+            .bind(sort_rank)
+            .execute(pool)
+            .await
+            .unwrap()
+            .last_insert_rowid()
+        }
+
+        async fn listing(pool: &SqlitePool, external_id: &str) -> i64 {
+            sqlx::query(
+                "INSERT INTO listings
+                    (seller_id, external_id, url, title, saved_at, last_seen_at)
+                 VALUES ((SELECT id FROM sellers WHERE code = 'ebay'),
+                         ?, 'https://example.test/itm/1', 'a listing', 1, 1)",
+            )
+            .bind(external_id)
+            .execute(pool)
+            .await
+            .unwrap()
+            .last_insert_rowid()
+        }
+
+        async fn guids(pool: &SqlitePool, wishlist_id: i64) -> Vec<String> {
+            list(pool, wishlist_id)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|e| e.registry_guid)
+                .collect()
+        }
+
+        #[tokio::test]
+        async fn a_copy_carries_notes_and_candidates_and_leaves_the_original() {
+            let pool = migrated_pool().await;
+            let target = create_wishlist(&pool, "Grails").await.unwrap().wishlist_id;
+            let car = registry_entry(&pool, "car-a").await;
+            let entry = wish(&pool, SOURCE, car, 0, Some("under $80")).await;
+            let candidate = listing(&pool, "v1|1|0").await;
+            link_listing(&pool, entry, candidate).await.unwrap();
+
+            let out = copy_entries(&pool, &[entry], target).await.unwrap();
+            assert_eq!(
+                out,
+                WishlistCopyResult {
+                    copied: 1,
+                    ..Default::default()
+                }
+            );
+
+            let copied = list(&pool, target).await.unwrap();
+            assert_eq!(copied.len(), 1);
+            assert_ne!(copied[0].entry_id, entry, "a new row, not the same one");
+            assert_eq!(copied[0].notes.as_deref(), Some("under $80"));
+            assert_eq!(copied[0].listings.len(), 1);
+            assert_eq!(copied[0].listings[0].listing_id, candidate);
+
+            // Unlike move_entry, the source keeps everything.
+            let original = list(&pool, SOURCE).await.unwrap();
+            assert_eq!(original.len(), 1);
+            assert_eq!(original[0].entry_id, entry);
+            assert_eq!(original[0].listings.len(), 1);
+        }
+
+        #[tokio::test]
+        async fn the_copy_is_independent_of_the_original() {
+            let pool = migrated_pool().await;
+            let target = create_wishlist(&pool, "Grails").await.unwrap().wishlist_id;
+            let car = registry_entry(&pool, "car-a").await;
+            let entry = wish(&pool, SOURCE, car, 0, Some("original")).await;
+            let candidate = listing(&pool, "v1|1|0").await;
+            link_listing(&pool, entry, candidate).await.unwrap();
+            copy_entries(&pool, &[entry], target).await.unwrap();
+
+            remove(&pool, entry).await.unwrap();
+
+            let copied = list(&pool, target).await.unwrap();
+            assert_eq!(copied.len(), 1);
+            assert_eq!(copied[0].notes.as_deref(), Some("original"));
+            assert_eq!(copied[0].listings.len(), 1);
+        }
+
+        #[tokio::test]
+        async fn an_entry_the_target_already_has_is_skipped_untouched() {
+            let pool = migrated_pool().await;
+            let target = create_wishlist(&pool, "Grails").await.unwrap().wishlist_id;
+            let car = registry_entry(&pool, "car-a").await;
+            let other = registry_entry(&pool, "car-b").await;
+            let entry = wish(&pool, SOURCE, car, 0, Some("from source")).await;
+            let fresh = wish(&pool, SOURCE, other, 1, None).await;
+            wish(&pool, target, car, 0, Some("target's own")).await;
+
+            let out = copy_entries(&pool, &[entry, fresh], target).await.unwrap();
+            assert_eq!(
+                out,
+                WishlistCopyResult {
+                    copied: 1,
+                    already_present: 1,
+                    missing: 0,
+                }
+            );
+
+            let on_target = list(&pool, target).await.unwrap();
+            assert_eq!(on_target.len(), 2);
+            assert_eq!(on_target[0].notes.as_deref(), Some("target's own"));
+        }
+
+        #[tokio::test]
+        async fn copies_join_the_bottom_in_source_rank_order() {
+            let pool = migrated_pool().await;
+            let target = create_wishlist(&pool, "Grails").await.unwrap().wishlist_id;
+            let existing = registry_entry(&pool, "already-there").await;
+            wish(&pool, target, existing, 0, None).await;
+            // Ids ascend a, b, c; ranks say c, a, b.
+            let a = wish(&pool, SOURCE, registry_entry(&pool, "a").await, 1, None).await;
+            let b = wish(&pool, SOURCE, registry_entry(&pool, "b").await, 2, None).await;
+            let c = wish(&pool, SOURCE, registry_entry(&pool, "c").await, 0, None).await;
+
+            // Passed in neither id nor rank order, as a sorted view would.
+            copy_entries(&pool, &[b, c, a], target).await.unwrap();
+
+            assert_eq!(
+                guids(&pool, target).await,
+                ["already-there", "c", "a", "b"],
+                "below what was there, in the source list's own priority order"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_vanished_entry_is_counted_not_fatal() {
+            let pool = migrated_pool().await;
+            let target = create_wishlist(&pool, "Grails").await.unwrap().wishlist_id;
+            let car = registry_entry(&pool, "car-a").await;
+            let entry = wish(&pool, SOURCE, car, 0, None).await;
+
+            let out = copy_entries(&pool, &[entry, 9999], target).await.unwrap();
+            assert_eq!(
+                out,
+                WishlistCopyResult {
+                    copied: 1,
+                    already_present: 0,
+                    missing: 1,
+                }
+            );
+        }
+
+        #[tokio::test]
+        async fn a_repeated_id_is_copied_once_and_reported_once() {
+            let pool = migrated_pool().await;
+            let target = create_wishlist(&pool, "Grails").await.unwrap().wishlist_id;
+            let car = registry_entry(&pool, "car-a").await;
+            let entry = wish(&pool, SOURCE, car, 0, None).await;
+
+            let out = copy_entries(&pool, &[entry, entry], target).await.unwrap();
+            assert_eq!(
+                out,
+                WishlistCopyResult {
+                    copied: 1,
+                    ..Default::default()
+                }
+            );
+        }
+
+        #[tokio::test]
+        async fn copying_onto_its_own_list_changes_nothing() {
+            let pool = migrated_pool().await;
+            let car = registry_entry(&pool, "car-a").await;
+            let entry = wish(&pool, SOURCE, car, 0, None).await;
+
+            let out = copy_entries(&pool, &[entry], SOURCE).await.unwrap();
+            assert_eq!(out.copied, 0);
+            assert_eq!(out.already_present, 1);
+            assert_eq!(list(&pool, SOURCE).await.unwrap().len(), 1);
+        }
+
+        #[tokio::test]
+        async fn a_missing_target_list_is_an_error_even_with_nothing_to_copy() {
+            let pool = migrated_pool().await;
+            assert!(copy_entries(&pool, &[], 9999).await.is_err());
+        }
     }
 }

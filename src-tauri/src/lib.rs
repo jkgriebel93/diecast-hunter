@@ -409,6 +409,7 @@ pub fn run() {
             commands::reorder_wishlist,
             commands::remove_wishlist_entry,
             commands::move_wishlist_entry,
+            commands::copy_wishlist_entries,
             commands::set_wishlist_notes,
             commands::link_listing_to_wishlist,
             commands::unlink_listing_from_wishlist,

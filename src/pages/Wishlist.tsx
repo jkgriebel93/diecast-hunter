@@ -17,6 +17,11 @@ import { ViewLink } from "@/components/ViewLink";
 import { ShareWishlistDialog } from "@/components/ShareWishlistDialog";
 import { useMinimized, MinimizeToggle } from "@/lib/minimized";
 import { ErrorBanner } from "@/components/ErrorBanner";
+import { NoticeBanner } from "@/components/NoticeBanner";
+import {
+  describeWishlistCopy,
+  type WishlistNotice,
+} from "@/lib/wishlistNotice";
 import { Modal } from "@/components/Modal";
 import { FilterCard, FilteredEmpty } from "@/components/FilterCard";
 import { FilterSection } from "@/components/FilterSection";
@@ -86,6 +91,9 @@ export function Wishlist() {
   const [entries, setEntries] = useState<WishlistEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
+  /** What a copy did. Its own state, not `error` (DCH-36): a copy that
+   *  skipped an entry the other list already had still worked. */
+  const [notice, setNotice] = useState<WishlistNotice | null>(null);
   const [exporting, setExporting] = useState(false);
   const [imgSize, setImgSize] = useImageSize("wishlist");
   const [linkTarget, setLinkTarget] = useState<WishlistEntry | null>(null);
@@ -122,6 +130,11 @@ export function Wishlist() {
   );
 
   const activeList = lists?.find((l) => l.wishlist_id === activeId) ?? null;
+  /** Where an entry on this list could be moved or copied to. */
+  const otherLists = useMemo(
+    () => (lists ?? []).filter((l) => l.wishlist_id !== activeId),
+    [lists, activeId],
+  );
 
   const filterInputs = useMemo(
     () => ({
@@ -266,6 +279,7 @@ export function Wishlist() {
     if (id === activeId) return;
     setActiveId(id);
     setListEditor(null);
+    setNotice(null);
     setEntries(null);
     window.localStorage.setItem(ACTIVE_LIST_KEY, String(id));
     await reload(id);
@@ -342,6 +356,24 @@ export function Wishlist() {
     } catch (e) {
       setError(String(e));
       await reload();
+    }
+  }
+
+  /** Copy entries to another list, leaving them on this one. One entry from
+   *  its card, or everything on screen from the count line — the same call
+   *  either way, so the two can't report differently. */
+  async function onCopy(entryIds: number[], targetListId: number) {
+    const target = lists?.find((l) => l.wishlist_id === targetListId);
+    if (!target || entryIds.length === 0) return;
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await api.copyWishlistEntries(entryIds, targetListId);
+      setNotice(describeWishlistCopy(result, target.name));
+      // This list is unchanged, but the target's tab count isn't.
+      await reload();
+    } catch (e) {
+      setError(String(e));
     }
   }
 
@@ -585,6 +617,7 @@ export function Wishlist() {
 
       {error && <ErrorBanner error={error} />}
       {info && <div className="card text-sm text-emerald-400">{info}</div>}
+      {notice && <NoticeBanner tone={notice.tone} message={notice.message} />}
 
       {lists === null || entries === null ? (
         // A failed load leaves these null forever; the error banner above
@@ -687,37 +720,72 @@ export function Wishlist() {
             </FilterSection>
           </FilterCard>
 
-          <div className="text-xs text-fg-subtle">
-            {formatResultCount(
-              visible.length,
-              entries.length,
-              "entry",
-              "entries",
-            )}
-            {entries.length > 1 && reorderable && (
-              <span className="ml-2 text-fg-faint">
-                Drag the ⠿ handle to stack-rank by priority.
-              </span>
-            )}
-            {sortMode !== "rank" ? (
-              <span className="ml-2 text-fg-faint">
-                Sorted by {wishlistSortLabel(sortMode)}, so dragging is off —
-                each card's # is still its stack rank.{" "}
-                <button
-                  type="button"
-                  className="text-accent hover:underline"
-                  onClick={() => setSortMode(DEFAULT_WISHLIST_SORT)}
-                >
-                  Sort by stack rank
-                </button>
-              </span>
-            ) : (
-              filtersActive && (
+          <div className="flex items-start justify-between gap-4 text-xs text-fg-subtle">
+            <div>
+              {formatResultCount(
+                visible.length,
+                entries.length,
+                "entry",
+                "entries",
+              )}
+              {entries.length > 1 && reorderable && (
                 <span className="ml-2 text-fg-faint">
-                  Dragging is off while a filter is active — a drag would
-                  rewrite the order using only the entries you can see.
+                  Drag the ⠿ handle to stack-rank by priority.
                 </span>
-              )
+              )}
+              {sortMode !== "rank" ? (
+                <span className="ml-2 text-fg-faint">
+                  Sorted by {wishlistSortLabel(sortMode)}, so dragging is off —
+                  each card's # is still its stack rank.{" "}
+                  <button
+                    type="button"
+                    className="text-accent hover:underline"
+                    onClick={() => setSortMode(DEFAULT_WISHLIST_SORT)}
+                  >
+                    Sort by stack rank
+                  </button>
+                </span>
+              ) : (
+                filtersActive && (
+                  <span className="ml-2 text-fg-faint">
+                    Dragging is off while a filter is active — a drag would
+                    rewrite the order using only the entries you can see.
+                  </span>
+                )
+              )}
+            </div>
+            {/* Sits on the count line because its scope is that count: it
+                copies what is on screen, so narrowing the list first is how
+                you pick which entries go. The label states the number, and
+                says "shown" whenever that is fewer than the list holds —
+                a bare "Copy all" over a filtered list would promise more
+                than it does. One entry is the card's own Copy to…. */}
+            {otherLists.length > 0 && visible.length > 1 && (
+              <select
+                className="input !w-auto !py-0 !text-xs !text-accent cursor-pointer shrink-0"
+                value=""
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (v)
+                    void onCopy(
+                      visible.map((r) => r.entry.entry_id),
+                      v,
+                    );
+                }}
+                title="Copy these entries to another wishlist — they stay on this one too"
+                aria-label="Copy the entries shown to another wishlist"
+              >
+                <option value="">
+                  {visible.length === entries.length
+                    ? `Copy all ${formatCount(visible.length)} to…`
+                    : `Copy ${formatCount(visible.length)} shown to…`}
+                </option>
+                {otherLists.map((l) => (
+                  <option key={l.wishlist_id} value={l.wishlist_id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
             )}
           </div>
 
@@ -732,10 +800,11 @@ export function Wishlist() {
                   rank={rank}
                   dragBlocked={dragBlocked}
                   total={entries.length}
-                  otherLists={(lists ?? []).filter(
-                    (l) => l.wishlist_id !== activeId,
-                  )}
+                  otherLists={otherLists}
                   onMove={(targetListId) => void onMove(entry, targetListId)}
+                  onCopy={(targetListId) =>
+                    void onCopy([entry.entry_id], targetListId)
+                  }
                   dragging={draggingId === entry.entry_id}
                   onDragStart={() => setDraggingId(entry.entry_id)}
                   onDragOverCard={() => onDragOverEntry(entry.entry_id)}
@@ -785,6 +854,7 @@ function WishlistCard({
   total,
   otherLists,
   onMove,
+  onCopy,
   dragging,
   onDragStart,
   onDragOverCard,
@@ -808,9 +878,11 @@ function WishlistCard({
   dragBlocked: string | null;
   /** Total entries — for disabling the top/bottom jumps at the ends. */
   total: number;
-  /** The other wishlists this entry could move to. */
+  /** The other wishlists this entry could move or be copied to. */
   otherLists: WishlistInfo[];
   onMove: (targetListId: number) => void;
+  /** Put a copy on another list, keeping this one. */
+  onCopy: (targetListId: number) => void;
   dragging: boolean;
   onDragStart: () => void;
   onDragOverCard: () => void;
@@ -993,6 +1065,24 @@ function WishlistCard({
                     title="Move this entry to another wishlist"
                   >
                     <option value="">Move to…</option>
+                    {otherLists.map((l) => (
+                      <option key={l.wishlist_id} value={l.wishlist_id}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {otherLists.length > 0 && (
+                  <select
+                    className="input !w-auto !py-0 !text-xs !text-accent cursor-pointer"
+                    value=""
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (v) onCopy(v);
+                    }}
+                    title="Copy this entry, with its notes and linked listings, to another wishlist — it stays on this one too"
+                  >
+                    <option value="">Copy to…</option>
                     {otherLists.map((l) => (
                       <option key={l.wishlist_id} value={l.wishlist_id}>
                         {l.name}

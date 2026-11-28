@@ -1,5 +1,5 @@
 import type { NoticeTone } from "@/components/NoticeBanner";
-import type { WishlistBulkAddResult } from "@/lib/tauri";
+import type { WishlistBulkAddResult, WishlistCopyResult } from "@/lib/tauri";
 import { formatCount } from "@/lib/format";
 
 /**
@@ -73,6 +73,62 @@ export function describeWishlistAdd(
   const [head, ...rest] = parts;
   return {
     tone: skipped ? "warning" : "success",
+    message: rest.length > 0 ? `${head} (${rest.join(", ")}).` : `${head}.`,
+  };
+}
+
+function entries(n: number): string {
+  return `${formatCount(n)} ${n === 1 ? "entry" : "entries"}`;
+}
+
+/**
+ * The sentence and tone for copying entries from one wishlist to another.
+ *
+ * Same channel and same rule as {@link describeWishlistAdd}: the copy
+ * worked, so this is a notice, and the tone turns on whether anything was
+ * left behind. An entry the target already had is *not* left behind — the
+ * car is on that list, which is what was asked for — so it stays success.
+ * Only a source entry that vanished before the copy ran is a warning: that
+ * one is on neither list's account of what just happened.
+ */
+export function describeWishlistCopy(
+  result: WishlistCopyResult,
+  targetName: string,
+): WishlistNotice {
+  const { copied, already_present, missing } = result;
+  const gone =
+    missing > 0
+      ? `${entries(missing)} no longer ${missing === 1 ? "exists" : "exist"}`
+      : null;
+
+  if (copied === 0) {
+    // Everything was already there. A no-op by design — "Copied 0" would
+    // read as a failure rather than as the explanation it is.
+    if (already_present > 0) {
+      return {
+        tone: gone ? "warning" : "success",
+        message:
+          `Already on "${targetName}" — ${entries(already_present)}, ` +
+          `nothing to copy` +
+          (gone ? ` (${gone}).` : "."),
+      };
+    }
+    return {
+      tone: "warning",
+      message: gone
+        ? `Nothing copied to "${targetName}" — ${gone}.`
+        : `Nothing to copy to "${targetName}".`,
+    };
+  }
+
+  const rest: string[] = [];
+  if (already_present > 0) {
+    rest.push(`${formatCount(already_present)} already there`);
+  }
+  if (gone) rest.push(gone);
+  const head = `Copied ${entries(copied)} to "${targetName}"`;
+  return {
+    tone: gone ? "warning" : "success",
     message: rest.length > 0 ? `${head} (${rest.join(", ")}).` : `${head}.`,
   };
 }
