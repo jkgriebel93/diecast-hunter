@@ -10,9 +10,15 @@
 //
 // Split out of Wishlist.tsx so the pure half is unit-testable.
 
-import type { WishlistEntry } from "@/lib/tauri";
+import type { FormOptionRow, WishlistEntry } from "@/lib/tauri";
 import { inRange, parseDollars } from "@/lib/registryResults";
 import { sortLabel } from "@/lib/sortOptions";
+import {
+  EMPTY_YEAR_RANGE,
+  inYearRange,
+  isEmptyRange,
+  type YearRange,
+} from "@/lib/yearRange";
 
 /** `rank` is the no-axis mode (DCH-35 exemption, like Registry's
  *  `registry`): the order the user dragged the list into. Every other value
@@ -77,6 +83,72 @@ export function rankWishlistEntries(
   return entries.map((entry, i) => ({ entry, rank: i + 1 }));
 }
 
+/** The pickers Registry search has, for the fields a wishlist entry carries.
+ *  Registry also offers Finish, Autographed and Raced; an entry stores none
+ *  of those, so there is nothing here to filter them on. */
+export const WISHLIST_FACETS = [
+  { key: "drivers", label: "Driver", field: "driver_name" },
+  { key: "years", label: "Year", field: "year" },
+  { key: "oems", label: "OEM", field: "oem" },
+  { key: "scales", label: "Scale", field: "scale" },
+  { key: "brands", label: "Brand", field: "brand" },
+  { key: "makes", label: "Make", field: "make" },
+] as const;
+
+export type WishlistFacetKey = (typeof WISHLIST_FACETS)[number]["key"];
+
+/** Picked values per facet. A value is the text the card shows (the year as
+ *  a string) — a wishlist has no option GUIDs to key on, and doesn't need
+ *  them: nothing here is sent to diecastregistry.com. */
+export type WishlistFacetSelection = Record<WishlistFacetKey, string[]>;
+
+export const EMPTY_WISHLIST_FACETS: WishlistFacetSelection = {
+  drivers: [],
+  years: [],
+  oems: [],
+  scales: [],
+  brands: [],
+  makes: [],
+};
+
+function facetValue(
+  entry: WishlistEntry,
+  field: (typeof WISHLIST_FACETS)[number]["field"],
+): string | null {
+  const v = entry[field];
+  if (v === null || v === "") return null;
+  return String(v);
+}
+
+/** The choices each picker offers: the distinct values on *this* list, not
+ *  the registry's whole catalog. Registry search needs all ~2,900 drivers
+ *  because it is asking what exists; a wishlist of forty cars only needs the
+ *  dozen drivers on it, and an option that matches nothing is noise.
+ *
+ *  Years run newest-first, as every year dropdown in the app does;
+ *  everything else is alphabetical. */
+export function wishlistFacetOptions(
+  entries: WishlistEntry[],
+): Record<WishlistFacetKey, FormOptionRow[]> {
+  const out = {} as Record<WishlistFacetKey, FormOptionRow[]>;
+  for (const { key, field } of WISHLIST_FACETS) {
+    const values = new Set<string>();
+    for (const e of entries) {
+      const v = facetValue(e, field);
+      if (v !== null) values.add(v);
+    }
+    const sorted = [...values].sort((a, b) =>
+      key === "years" ? Number(b) - Number(a) : a.localeCompare(b),
+    );
+    out[key] = sorted.map((v) => ({
+      value: v,
+      display: v,
+      normalized: v.toLowerCase(),
+    }));
+  }
+  return out;
+}
+
 /** The narrowing inputs exactly as typed — dollar parsing happens in
  *  `filterWishlist`, as it does for Registry's results. */
 export interface WishlistFilterInputs {
@@ -86,6 +158,11 @@ export interface WishlistFilterInputs {
   retailMax: string;
   wholesaleMin: string;
   wholesaleMax: string;
+  facets: WishlistFacetSelection;
+  /** Additive to `facets.years`, as on Registry search: discrete years and
+   *  a span answer different questions, so "1998–2003 and also 2010" is
+   *  expressible. */
+  yearRange: YearRange;
 }
 
 export const EMPTY_WISHLIST_FILTERS: WishlistFilterInputs = {
@@ -94,7 +171,41 @@ export const EMPTY_WISHLIST_FILTERS: WishlistFilterInputs = {
   retailMax: "",
   wholesaleMin: "",
   wholesaleMax: "",
+  facets: EMPTY_WISHLIST_FACETS,
+  yearRange: EMPTY_YEAR_RANGE,
 };
+
+function facetsActive(inputs: WishlistFilterInputs): boolean {
+  return (
+    WISHLIST_FACETS.some(({ key }) => inputs.facets[key].length > 0) ||
+    !isEmptyRange(inputs.yearRange)
+  );
+}
+
+/** Picks within one facet are alternatives ("Earnhardt or Gordon"); the
+ *  facets themselves all have to hold ("…in 1:24"). An entry with no value
+ *  for a facet that has picks is excluded — it can't be one of them. */
+function matchesFacets(
+  entry: WishlistEntry,
+  inputs: WishlistFilterInputs,
+): boolean {
+  for (const { key, field } of WISHLIST_FACETS) {
+    const picked = inputs.facets[key];
+    if (key === "years") {
+      const ranged = !isEmptyRange(inputs.yearRange);
+      if (picked.length === 0 && !ranged) continue;
+      const inPicks =
+        entry.year !== null && picked.includes(String(entry.year));
+      const inSpan = ranged && inYearRange(entry.year, inputs.yearRange);
+      if (!inPicks && !inSpan) return false;
+      continue;
+    }
+    if (picked.length === 0) continue;
+    const v = facetValue(entry, field);
+    if (v === null || !picked.includes(v)) return false;
+  }
+  return true;
+}
 
 /** True when anything is narrowing the list. The sort is deliberately not
  *  an input: an ordering is not a filter (DCH-35), and counting it would
@@ -105,7 +216,8 @@ export function wishlistFiltersActive(inputs: WishlistFilterInputs): boolean {
     inputs.retailMin !== "" ||
     inputs.retailMax !== "" ||
     inputs.wholesaleMin !== "" ||
-    inputs.wholesaleMax !== ""
+    inputs.wholesaleMax !== "" ||
+    facetsActive(inputs)
   );
 }
 
@@ -120,7 +232,15 @@ export function filterWishlist(
   const wMin = parseDollars(inputs.wholesaleMin);
   const wMax = parseDollars(inputs.wholesaleMax);
   const q = inputs.q.trim().toLowerCase();
-  if (rMin === null && rMax === null && wMin === null && wMax === null && !q) {
+  const faceted = facetsActive(inputs);
+  if (
+    rMin === null &&
+    rMax === null &&
+    wMin === null &&
+    wMax === null &&
+    !q &&
+    !faceted
+  ) {
     return ranked;
   }
   const matchesText = (e: WishlistEntry) =>
@@ -140,6 +260,7 @@ export function filterWishlist(
   return ranked.filter(
     ({ entry }) =>
       matchesText(entry) &&
+      (!faceted || matchesFacets(entry, inputs)) &&
       inRange(entry.retail_value_cents, rMin, rMax) &&
       inRange(entry.wholesale_value_cents, wMin, wMax),
   );

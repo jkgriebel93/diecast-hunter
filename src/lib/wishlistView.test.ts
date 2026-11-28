@@ -3,12 +3,15 @@ import type { WishlistEntry } from "@/lib/tauri";
 import { isConventionalSortValue } from "./sortOptions";
 import {
   DEFAULT_WISHLIST_SORT,
+  EMPTY_WISHLIST_FACETS,
   EMPTY_WISHLIST_FILTERS,
+  WISHLIST_FACETS,
   WISHLIST_SORT_OPTIONS,
   dragRankBlockedReason,
   filterWishlist,
   rankWishlistEntries,
   sortWishlist,
+  wishlistFacetOptions,
   wishlistFiltersActive,
   wishlistSortLabel,
   type WishlistSortMode,
@@ -209,6 +212,124 @@ describe("filterWishlist", () => {
         }),
       ),
     ).toEqual([2]);
+  });
+});
+
+describe("wishlistFacetOptions", () => {
+  const options = wishlistFacetOptions(LIST.map((r) => r.entry));
+  const values = (key: keyof typeof options) =>
+    options[key].map((o) => o.value);
+
+  it("offers the pickers Registry search has, for fields an entry carries", () => {
+    expect(WISHLIST_FACETS.map((f) => f.label)).toEqual([
+      "Driver",
+      "Year",
+      "OEM",
+      "Scale",
+      "Brand",
+      "Make",
+    ]);
+  });
+
+  it("lists each distinct value on the list once, alphabetically", () => {
+    expect(values("drivers")).toEqual(["Dale Earnhardt", "Jeff Gordon"]);
+    expect(values("brands")).toEqual(["Bank", "Elite"]);
+    expect(values("oems")).toEqual(["Action"]);
+    expect(values("scales")).toEqual(["1:24"]);
+    expect(values("makes")).toEqual(["Chevrolet"]);
+  });
+
+  it("lists years newest-first and leaves out entries with none", () => {
+    expect(values("years")).toEqual(["2000", "1997", "1995"]);
+  });
+
+  it("is empty for an empty list", () => {
+    const none = wishlistFacetOptions([]);
+    for (const f of WISHLIST_FACETS) expect(none[f.key]).toEqual([]);
+  });
+});
+
+describe("filterWishlist with facet picks", () => {
+  const pick = (
+    facets: Partial<typeof EMPTY_WISHLIST_FACETS>,
+    rest: Partial<typeof EMPTY_WISHLIST_FILTERS> = {},
+  ) =>
+    ids(
+      filterWishlist(LIST, {
+        ...EMPTY_WISHLIST_FILTERS,
+        ...rest,
+        facets: { ...EMPTY_WISHLIST_FACETS, ...facets },
+      }),
+    );
+
+  it("counts a pick or a year span as an active filter", () => {
+    expect(
+      wishlistFiltersActive({
+        ...EMPTY_WISHLIST_FILTERS,
+        facets: { ...EMPTY_WISHLIST_FACETS, scales: ["1:24"] },
+      }),
+    ).toBe(true);
+    expect(
+      wishlistFiltersActive({
+        ...EMPTY_WISHLIST_FILTERS,
+        yearRange: { from: 1998, to: null },
+      }),
+    ).toBe(true);
+  });
+
+  it("treats picks within a facet as alternatives", () => {
+    expect(pick({ drivers: ["Jeff Gordon"] })).toEqual([1]);
+    expect(pick({ drivers: ["Jeff Gordon", "Dale Earnhardt"] })).toEqual([
+      1, 2, 4,
+    ]);
+  });
+
+  it("requires every facet with picks to match", () => {
+    expect(pick({ drivers: ["Dale Earnhardt"], brands: ["Bank"] })).toEqual([
+      4,
+    ]);
+    expect(pick({ drivers: ["Jeff Gordon"], brands: ["Bank"] })).toEqual([]);
+  });
+
+  it("excludes an entry with no value for a picked facet", () => {
+    // Entry 3 has no driver and no year, but shares scale/OEM/make.
+    expect(pick({ scales: ["1:24"] })).toEqual([1, 2, 3, 4]);
+    expect(pick({ drivers: ["Dale Earnhardt", "Jeff Gordon"] })).not.toContain(
+      3,
+    );
+    expect(pick({ years: ["2000", "1997", "1995"] })).not.toContain(3);
+  });
+
+  it("filters on picked years", () => {
+    expect(pick({ years: ["2000"] })).toEqual([2]);
+    expect(pick({ years: ["2000", "1995"] })).toEqual([2, 4]);
+  });
+
+  it("filters on a year span, including an open-ended one", () => {
+    expect(pick({}, { yearRange: { from: 1996, to: 1998 } })).toEqual([1]);
+    expect(pick({}, { yearRange: { from: 1997, to: null } })).toEqual([1, 2]);
+    expect(pick({}, { yearRange: { from: null, to: 1996 } })).toEqual([4]);
+  });
+
+  it("adds a span to picked years rather than intersecting them", () => {
+    expect(
+      pick({ years: ["2000"] }, { yearRange: { from: 1994, to: 1996 } }),
+    ).toEqual([2, 4]);
+  });
+
+  it("combines with the text search and value bounds", () => {
+    expect(pick({ drivers: ["Dale Earnhardt"] }, { q: "peter" })).toEqual([2]);
+    expect(pick({ drivers: ["Dale Earnhardt"] }, { retailMax: "100" })).toEqual(
+      [4],
+    );
+  });
+
+  it("keeps true ranks through a facet filter", () => {
+    const hits = filterWishlist(LIST, {
+      ...EMPTY_WISHLIST_FILTERS,
+      facets: { ...EMPTY_WISHLIST_FACETS, drivers: ["Dale Earnhardt"] },
+    });
+    expect(hits.map((r) => r.rank)).toEqual([2, 4]);
   });
 });
 

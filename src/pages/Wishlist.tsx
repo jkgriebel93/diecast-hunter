@@ -28,15 +28,22 @@ import {
 } from "@/lib/exportFormat";
 import { DCR_BASE } from "@/lib/dcr";
 import { ValueRangeFilter } from "@/components/ValueRangeFilter";
+import { MultiSelect } from "@/components/MultiSelect";
+import { YearRangeFilter } from "@/components/YearRangeFilter";
+import { EMPTY_YEAR_RANGE, type YearRange } from "@/lib/yearRange";
 import {
   DEFAULT_WISHLIST_SORT,
+  EMPTY_WISHLIST_FACETS,
+  WISHLIST_FACETS,
   WISHLIST_SORT_OPTIONS,
   dragRankBlockedReason,
   filterWishlist,
   rankWishlistEntries,
   sortWishlist,
+  wishlistFacetOptions,
   wishlistFiltersActive,
   wishlistSortLabel,
+  type WishlistFacetSelection,
   type WishlistSortMode,
 } from "@/lib/wishlistView";
 
@@ -96,6 +103,13 @@ export function Wishlist() {
   const [retailMax, setRetailMax] = useState("");
   const [wholesaleMin, setWholesaleMin] = useState("");
   const [wholesaleMax, setWholesaleMax] = useState("");
+  /** Registry search's pickers — Driver, Year, OEM, Scale, Brand, Make —
+   *  narrowing this list instead of querying the catalog, so they apply as
+   *  they're picked and need no Search button. */
+  const [facets, setFacets] = useState<WishlistFacetSelection>(
+    EMPTY_WISHLIST_FACETS,
+  );
+  const [yearRange, setYearRange] = useState<YearRange>(EMPTY_YEAR_RANGE);
   /** How the list is ordered on screen. Only ever a view: the stack rank is
    *  the list's own order and no sort writes to it. Like the filters, this
    *  belongs to the screen rather than to a list, so it carries across a
@@ -113,8 +127,18 @@ export function Wishlist() {
       retailMax,
       wholesaleMin,
       wholesaleMax,
+      facets,
+      yearRange,
     }),
-    [searchText, retailMin, retailMax, wholesaleMin, wholesaleMax],
+    [
+      searchText,
+      retailMin,
+      retailMax,
+      wholesaleMin,
+      wholesaleMax,
+      facets,
+      yearRange,
+    ],
   );
   const filtersActive = wishlistFiltersActive(filterInputs);
 
@@ -124,6 +148,8 @@ export function Wishlist() {
     setRetailMax("");
     setWholesaleMin("");
     setWholesaleMax("");
+    setFacets(EMPTY_WISHLIST_FACETS);
+    setYearRange(EMPTY_YEAR_RANGE);
   }
 
   /** Why drag-to-rank is off, or null when the screen is showing the whole
@@ -136,6 +162,12 @@ export function Wishlist() {
    *  is its stack-rank in the list — not its position in whatever subset or
    *  ordering happens to be on screen. */
   const ranked = useMemo(() => rankWishlistEntries(entries ?? []), [entries]);
+
+  /** What each picker offers: the values on the list being shown. */
+  const facetOptions = useMemo(
+    () => wishlistFacetOptions(entries ?? []),
+    [entries],
+  );
 
   const visible = useMemo(
     () => sortWishlist(filterWishlist(ranked, filterInputs), sortMode),
@@ -586,7 +618,37 @@ export function Wishlist() {
                 </select>
               </label>
             </div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-fg-subtle">
+            <div className="grid gap-x-4 gap-y-3 grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 pt-2">
+              {WISHLIST_FACETS.map(({ key, label }) => (
+                <div key={key}>
+                  <label className="label">{label}</label>
+                  <MultiSelect
+                    options={facetOptions[key]}
+                    selected={facets[key]}
+                    onChange={(values) =>
+                      setFacets((f) => ({ ...f, [key]: values }))
+                    }
+                    placeholder="Any (type to search…)"
+                  />
+                  {key === "years" && (
+                    // Additive to the picks above, as on Registry search.
+                    <div className="mt-1.5">
+                      <div className="text-[11px] text-fg-subtle mb-1">
+                        …or a range
+                      </div>
+                      <YearRangeFilter
+                        id="wishlist-year"
+                        years={facetOptions.years.map((y) => y.value)}
+                        value={yearRange}
+                        onChange={setYearRange}
+                        compact
+                      />
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 text-xs text-fg-subtle">
               <ValueRangeFilter
                 label="Retail"
                 min={retailMin}
