@@ -45,9 +45,14 @@ fastrand = "2"
 axum = "0.7"
 tower-http = { version = "0.6", features = ["cors"] }
 tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
