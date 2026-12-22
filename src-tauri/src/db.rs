@@ -45,7 +45,21 @@ fn connect_options(path: &Path) -> SqliteConnectOptions {
         .synchronous(sqlx::sqlite::SqliteSynchronous::Normal)
 }
 
+/// Overrides where the database, logs and photos live. For tests that launch
+/// the real app, which must never open the user's own data.
+pub const DATA_DIR_ENV: &str = "DIECAST_HUNTER_DATA_DIR";
+
+/// The [`DATA_DIR_ENV`] override, if one is set.
+pub fn data_dir_override() -> Option<PathBuf> {
+    std::env::var_os(DATA_DIR_ENV)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
 pub fn default_data_dir() -> AppResult<PathBuf> {
+    if let Some(dir) = data_dir_override() {
+        return Ok(dir);
+    }
     let dirs = ProjectDirs::from("com", "DiecastHunter", "DiecastHunter")
         .ok_or_else(|| AppError::Config("could not resolve project directory".into()))?;
     Ok(dirs.data_dir().to_path_buf())

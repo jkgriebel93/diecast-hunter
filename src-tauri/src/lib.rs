@@ -18,12 +18,15 @@ mod saved;
 mod scheduler;
 mod settings;
 mod share;
+mod single_instance;
 mod sync;
 mod wishlist;
 
 /// Dev-harness entry points (used by `examples/retrain_dryrun.rs`); not
 /// part of the app's command surface.
+pub use db::DATA_DIR_ENV;
 pub use matcher_training::{retrain as dev_retrain, status as dev_matcher_status};
+pub use single_instance::identifier as dev_instance_identifier;
 pub use sync::attribute_assoc::{
     associate_all_listing_attributes as dev_attr_autofill,
     backfill_all_attrs_from_matches as dev_attr_backfill,
@@ -80,7 +83,18 @@ fn show_main_window(app: &tauri::AppHandle) {
 pub fn run() {
     init_tracing();
 
+    let mut context = tauri::generate_context!();
+    let identifier = single_instance::current_identifier(&context.config().identifier);
+    context.config_mut().identifier = identifier;
+
     tauri::Builder::default()
+        // Must stay the first plugin: plugins initialize in registration
+        // order, and a second launch has to hand over to the running app and
+        // exit before it opens the database or starts anything (DCH-1).
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            tracing::info!("another launch was handed to this process");
+            show_main_window(app);
+        }))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
@@ -115,6 +129,11 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            // Only the process holding the single-instance lock gets here, so
+            // any other copy predates the lock. End those before opening the
+            // database, so the receiver port is free again too.
+            single_instance::end_leftover_copies();
+
             let handle = app.handle().clone();
             let pool = tauri::async_runtime::block_on(async move {
                 let data_dir = db::default_data_dir()?;
@@ -424,7 +443,7 @@ pub fn run() {
             commands::list_shares,
             commands::revoke_share,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }
 
