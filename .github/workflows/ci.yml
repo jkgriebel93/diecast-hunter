@@ -1,7 +1,8 @@
 name: CI
 
 # Gates every PR and every commit to main on the checks that were previously
-# only run by hand, then builds the Windows installers for main.
+# only run by hand, then builds the Windows installers for main and publishes
+# them as a GitHub Release.
 #
 # Why the Rust job runs on Windows rather than ubuntu: this app ships Windows
 # installers only (tauri.conf.json bundles msi + nsis), Windows runners have
@@ -33,6 +34,10 @@ on:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+
+# Every job reads only. `publish` raises this for itself, and nothing else may.
+permissions:
+  contents: read
 
 jobs:
   frontend:
@@ -147,6 +152,9 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: [frontend, worker, rust]
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.stamp.outputs.version }}
+      commit: ${{ steps.stamp.outputs.commit }}
     steps:
       - uses: actions/checkout@v4
 
@@ -169,19 +177,34 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # The version and commit are decided once, here (DCH-67, DCH-2): CalVer
+      # YY.M.D of the build date plus the short hash. build.rs reads both
+      # from the environment, `tauri build` takes the version below, and the
+      # publish job names the release from the outputs — so the installer,
+      # the installed app and the release can't disagree, even for a build
+      # that crosses midnight. tauri.conf.json's static version is only the
+      # fallback for local builds. Two-digit year on purpose: the MSI
+      # ProductVersion major field caps at 255.
+      - name: Stamp version and commit
+        id: stamp
+        shell: bash
+        run: |
+          version="$(date +%-y.%-m.%-d)"
+          commit="$(git rev-parse --short HEAD)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "DCH_BUILD_VERSION=$version" >> "$GITHUB_ENV"
+          echo "DCH_BUILD_COMMIT=$commit" >> "$GITHUB_ENV"
+
       # `tauri build` runs `pnpm build` itself via beforeBuildCommand.
-      # The installer version is stamped here (DCH-67): CalVer YY.M.D of
-      # the build date, matching the in-app version build.rs derives — so
-      # installer metadata never depends on anyone remembering to edit
-      # tauri.conf.json, whose static version is only the fallback for
-      # local builds that skip this step. Two-digit year on purpose: the
-      # MSI ProductVersion major field caps at 255.
       - name: Build installers
         shell: bash
         run: >-
           pnpm tauri build --config
-          "{\"version\": \"$(date +%-y.%-m.%-d)\"}"
+          "{\"version\": \"$DCH_BUILD_VERSION\"}"
 
+      # Kept alongside the release on purpose: it is how the files reach the
+      # publish job, and the only copy from a manual run on another branch.
       - name: Upload installers
         uses: actions/upload-artifact@v4
         with:
@@ -191,3 +214,33 @@ jobs:
           path: |
             src-tauri/target/release/bundle/msi/*.msi
             src-tauri/target/release/bundle/nsis/*.exe
+
+  publish:
+    name: Publish release
+    # One release per build of main, all of them kept (DCH-2). A manual run on
+    # another branch still builds installers but stops at the artifact. A
+    # newer push cancels this run, so a commit superseded before its build
+    # finished gets no release of its own.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [installer]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # The files the installer job built — never a second build.
+      - name: Download installers
+        uses: actions/download-artifact@v4
+        with:
+          name: diecast-hunter-installers-${{ github.sha }}
+          path: installers
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.installer.outputs.version }}
+          RELEASE_COMMIT: ${{ needs.installer.outputs.commit }}
+        run: node scripts/publish-release.mjs installers
