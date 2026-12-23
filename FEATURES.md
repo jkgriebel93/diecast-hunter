@@ -25,9 +25,9 @@
 - Performance profiling
   - Identify potential areas for improvement
 - Build pipeline
-  - At least build executable/installer on commit to main
+  - ~~At least build executable/installer on commit to main~~ (CI builds them and publishes each build as a GitHub Release)
     - Locally only?
-  - (CI now runs checks and packages the extension zip — DCH-29/DCH-31 — but doesn't build the installer yet)
+  - (CI now runs checks and packages the extension zip — DCH-29/DCH-31)
 - FF extension option to correct a match
 - Edit My Collection entries
   - Specifically to add notes to an entry

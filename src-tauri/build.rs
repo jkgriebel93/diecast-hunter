@@ -23,16 +23,28 @@ fn main() {
 ///   tarball). Two same-day builds differ here, which is exactly the
 ///   situation per-commit CI installers produce.
 ///
+/// A value already set in the environment wins. CI sets both, so the release
+/// it publishes carries exactly what the app reports (DCH-2).
+///
 /// The rerun-if-changed on `.git/HEAD` keeps the commit fresh across local
 /// commits; the date is only as fresh as the last rebuild, which is fine —
 /// CI builds from a clean checkout and is always current.
 fn emit_build_version() {
-    let now = chrono::Local::now();
-    println!(
-        "cargo:rustc-env=DCH_BUILD_VERSION={}",
-        now.format("%-y.%-m.%-d")
-    );
+    let version = preset("DCH_BUILD_VERSION")
+        .unwrap_or_else(|| chrono::Local::now().format("%-y.%-m.%-d").to_string());
+    println!("cargo:rustc-env=DCH_BUILD_VERSION={version}");
 
+    let commit = preset("DCH_BUILD_COMMIT").unwrap_or_else(git_commit);
+    println!("cargo:rustc-env=DCH_BUILD_COMMIT={commit}");
+    println!("cargo:rerun-if-changed=../.git/HEAD");
+}
+
+fn preset(name: &str) -> Option<String> {
+    println!("cargo:rerun-if-env-changed={name}");
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+fn git_commit() -> String {
     let commit = std::process::Command::new("git")
         .args(["rev-parse", "--short", "HEAD"])
         .output()
@@ -45,7 +57,7 @@ fn emit_build_version() {
         .ok()
         .filter(|o| o.status.success())
         .is_some_and(|o| !o.stdout.is_empty());
-    let commit = match commit {
+    match commit {
         Some(c) => {
             if dirty {
                 format!("{c}-dirty")
@@ -54,9 +66,7 @@ fn emit_build_version() {
             }
         }
         None => "unknown".to_string(),
-    };
-    println!("cargo:rustc-env=DCH_BUILD_COMMIT={commit}");
-    println!("cargo:rerun-if-changed=../.git/HEAD");
+    }
 }
 
 /// Declare the Common-Controls v6 side-by-side dependency for *every* binary

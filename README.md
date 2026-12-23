@@ -5,6 +5,22 @@ your collection from [diecastregistry.com](https://diecastregistry.com),
 tracks saved listings on eBay, and compares listing prices against the
 registry's retail/wholesale values.
 
+## Install
+
+Download the current installer from the [latest
+release](https://github.com/jkgriebel93/diecast-hunter/releases/latest). Take
+the file ending in `-setup.exe`, or the `.msi` if that is what you installed
+from before. Running it over an existing install updates the app and keeps your
+data.
+
+The installers are not signed, so Windows SmartScreen warns the first time:
+choose **More info**, then **Run anyway**.
+
+Every build of `main` is published there, and [older
+builds](https://github.com/jkgriebel93/diecast-hunter/releases) are kept. The
+version and commit in a release's name are the ones the app shows in its title
+bar.
+
 ## Stack
 
 - **Tauri 2** shell with a Rust backend
@@ -12,7 +28,7 @@ registry's retail/wholesale values.
 - **SQLite** via `sqlx` for local storage
 - **OS keyring** (Windows Credential Manager on Win11) for secrets
 
-## Prerequisites (Windows 11)
+## Building from source: prerequisites (Windows 11)
 
 1. **Rust toolchain** — install via [rustup](https://rustup.rs/) (1.78+).
 2. **Node.js 20+**.
