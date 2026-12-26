@@ -692,8 +692,8 @@ fn cross_validate(examples: &[Example]) -> CvMetrics {
         } else {
             point_cb as f64 / point_n as f64
         },
-        rank: (rank_n > 0).then(|| rank_c as f64 / rank_n as f64),
-        rank_baseline: (rank_n > 0).then(|| rank_cb as f64 / rank_n as f64),
+        rank: (rank_n > 0).then_some(rank_c as f64 / rank_n as f64),
+        rank_baseline: (rank_n > 0).then_some(rank_cb as f64 / rank_n as f64),
     }
 }
 
