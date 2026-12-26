@@ -1,10 +1,13 @@
 use std::path::{Path, PathBuf};
 
 use directories::ProjectDirs;
+use sqlx::migrate::{Migration, Migrator};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 
 use crate::error::{AppError, AppResult};
+
+static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 
 pub struct Db {
     pub pool: SqlitePool,
@@ -21,10 +24,74 @@ impl Db {
             .connect_with(connect_options(&path))
             .await?;
 
-        sqlx::migrate!("./migrations").run(&pool).await?;
+        accept_line_ending_changes(&pool, &MIGRATOR).await?;
+        MIGRATOR.run(&pool).await?;
 
         Ok(Self { pool, path })
     }
+}
+
+/// Let a database migrated by a build with CRLF migration files open in one
+/// built with LF, and the other way round.
+///
+/// sqlx records a hash of each migration's raw bytes and refuses to open a
+/// database whose hash differs, so line endings alone count as a modified
+/// migration. Which ones a build gets depends on its checkout: files written
+/// before `.gitattributes` existed stay CRLF in an old working tree, while CI
+/// always checks out LF. The first release built by CI exited at startup on a
+/// database created by local builds for exactly this reason.
+///
+/// Only a hash matching the same SQL under the other line ending is updated.
+/// A migration whose SQL really changed still fails in [`Migrator::run`].
+async fn accept_line_ending_changes(pool: &SqlitePool, migrator: &Migrator) -> AppResult<()> {
+    let (migrated_before,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master \
+         WHERE type = 'table' AND name = '_sqlx_migrations')",
+    )
+    .fetch_one(pool)
+    .await?;
+    if !migrated_before {
+        return Ok(());
+    }
+
+    for migration in migrator.iter() {
+        for other in line_ending_variants(migration) {
+            if other.checksum == migration.checksum {
+                continue;
+            }
+            let updated = sqlx::query(
+                "UPDATE _sqlx_migrations SET checksum = ? WHERE version = ? AND checksum = ?",
+            )
+            .bind(migration.checksum.as_ref())
+            .bind(migration.version)
+            .bind(other.checksum.as_ref())
+            .execute(pool)
+            .await?
+            .rows_affected();
+            if updated > 0 {
+                tracing::info!(
+                    "migration {} was applied with different line endings; checksum updated",
+                    migration.version
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `migration` with LF and with CRLF line endings, each with its own checksum.
+fn line_ending_variants(migration: &Migration) -> [Migration; 2] {
+    let lf = migration.sql.replace("\r\n", "\n");
+    let crlf = lf.replace('\n', "\r\n");
+    [lf, crlf].map(|sql| {
+        Migration::new(
+            migration.version,
+            migration.description.clone(),
+            migration.migration_type,
+            sql.into(),
+            migration.no_tx,
+        )
+    })
 }
 
 /// Split out of [`Db::open`] so the pragmas are testable without the data
@@ -102,5 +169,68 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
         }
+    }
+
+    struct TempDataDir(PathBuf);
+
+    impl TempDataDir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("dch-db-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDataDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    async fn set_checksum(pool: &SqlitePool, version: i64, checksum: &[u8]) {
+        let updated = sqlx::query("UPDATE _sqlx_migrations SET checksum = ? WHERE version = ?")
+            .bind(checksum)
+            .bind(version)
+            .execute(pool)
+            .await
+            .unwrap()
+            .rows_affected();
+        assert_eq!(updated, 1);
+    }
+
+    /// Both directions, whichever line endings this checkout happens to have.
+    #[tokio::test]
+    async fn opens_a_database_migrated_with_other_line_endings() {
+        let dir = TempDataDir::new("line-endings");
+        for variant in [0, 1] {
+            let db = Db::open(&dir.0).await.unwrap();
+            for migration in MIGRATOR.iter() {
+                let recorded = &line_ending_variants(migration)[variant];
+                set_checksum(&db.pool, migration.version, &recorded.checksum).await;
+            }
+            db.pool.close().await;
+
+            let db = Db::open(&dir.0)
+                .await
+                .expect("line endings are not a change");
+            db.pool.close().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn still_refuses_a_migration_whose_sql_changed() {
+        let dir = TempDataDir::new("changed-sql");
+        let db = Db::open(&dir.0).await.unwrap();
+        set_checksum(&db.pool, 1, &[0; 48]).await;
+        db.pool.close().await;
+
+        let error = Db::open(&dir.0).await.err().expect("must not open");
+        assert!(
+            matches!(
+                error,
+                AppError::Migrate(sqlx::migrate::MigrateError::VersionMismatch(1))
+            ),
+            "{error}"
+        );
     }
 }
